@@ -209,6 +209,16 @@ dei costi, *Costo gas dell'ultimo mese*.
 **Dashboard Energia.** **Impostazioni → Dashboard → Energia → Consumo di gas → Aggiungi fonte di gas**, statistica
 *Plenitude gas consumo*, e la sua statistica del costo come costi totali.
 
+Gli screenshot qui sotto mostrano consumi sintetici, con un prezzo unico e costi per Smc. La vista dell'anno ha una
+barra per mese; il mese in corso resta vuoto finché non viene letto. Nella vista di un mese i giorni hanno la stessa
+altezza: sono il valore del mese diviso in parti uguali, non letture giornaliere.
+
+| Chiaro | Scuro |
+|---|---|
+| ![Dashboard Energia, sezione gas: una barra per ogni mese dell'anno, tema chiaro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-months-light-it.png) | ![Dashboard Energia, sezione gas: una barra per ogni mese dell'anno, tema scuro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-months-dark-it.png) |
+| ![Dashboard Energia, sezione gas: i giorni di gennaio, il mese diviso in parti uguali, tema chiaro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-days-light-it.png) | ![Dashboard Energia, sezione gas: i giorni di gennaio, il mese diviso in parti uguali, tema scuro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-days-dark-it.png) |
+| ![Sensori di una voce gas: ultimo mese disponibile, il suo consumo e il suo costo, tema chiaro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-sensors-light-it.png) | ![Sensori di una voce gas: ultimo mese disponibile, il suo consumo e il suo costo, tema scuro](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-sensors-dark-it.png) |
+
 Le card mostrano solo la luce.
 
 ## Card

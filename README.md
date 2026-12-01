@@ -210,6 +210,16 @@ costs, *Gas cost of the last month*.
 **Energy dashboard.** **Settings → Dashboards → Energy → Gas consumption → Add gas source**, statistic *Plenitude gas
 consumption* (*Plenitude gas consumo* on an Italian server), and its cost statistic as total costs.
 
+The screenshots below show synthetic consumption, with a single price and costs per Smc. The year view has one bar
+per month; the current month stays empty until it is read. In the view of a month the days have the same height:
+they are the value of the month split evenly, not daily readings.
+
+| Light | Dark |
+|---|---|
+| ![Energy dashboard, gas section: one bar per month of the year, light theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-months-light-en.png) | ![Energy dashboard, gas section: one bar per month of the year, dark theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-months-dark-en.png) |
+| ![Energy dashboard, gas section: the days of January, an even split of the month, light theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-days-light-en.png) | ![Energy dashboard, gas section: the days of January, an even split of the month, dark theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-energy-days-dark-en.png) |
+| ![Sensors of a gas entry: last month available, its consumption and its cost, light theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-sensors-light-en.png) | ![Sensors of a gas entry: last month available, its consumption and its cost, dark theme](https://raw.githubusercontent.com/paoloaq/ha-plenitude/main/docs/images/gas-sensors-dark-en.png) |
+
 The cards show electricity only.
 
 ## Cards
