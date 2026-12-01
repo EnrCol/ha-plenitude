@@ -244,3 +244,20 @@ async def test_bills_failure_never_stops_the_consumption(
     await hass.async_block_till_done()
     assert coordinator.last_update_success
     assert bill_state(hass, "ultima_bolletta").state == "192.92"
+
+
+def test_next_bill_is_an_object_in_the_real_answer() -> None:
+    # Structure of the answer seen on 2026-12-01.
+    answer = {
+        "bollette": [],
+        "prossimaBolletta": {
+            "emissionePrevista": "15/12/2026",
+            "msgEmissioneAlternativa": False,
+            "pubblicazionePrevista": "18/12/2026",
+        },
+    }
+    assert parse_bills(answer).summary.next_bill == date(2026, 12, 15)
+    answer["prossimaBolletta"] = {"emissionePrevista": None, "pubblicazionePrevista": "2026-12-18"}
+    assert parse_bills(answer).summary.next_bill == date(2026, 12, 18)
+    answer["prossimaBolletta"] = {"emissionePrevista": None, "pubblicazionePrevista": None}
+    assert parse_bills(answer).summary.next_bill is None

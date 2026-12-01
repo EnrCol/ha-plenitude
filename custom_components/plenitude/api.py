@@ -916,6 +916,13 @@ def _find_key(payload: Any, key: str, depth: int = 0) -> Any:
     return None
 
 
+def _next_bill(value: Any) -> date | None:
+    """``prossimaBolletta`` is an object (seen on 2026-12-01): ``emissionePrevista``, ``pubblicazionePrevista``."""
+    if isinstance(value, dict):
+        return parse_day(value.get("emissionePrevista")) or parse_day(value.get("pubblicazionePrevista"))
+    return parse_day(value)
+
+
 def parse_bills(payload: Any) -> Bills:
     raw = _find_key(payload, "bollette")
     items: list[Bill] = []
@@ -943,7 +950,7 @@ def parse_bills(payload: Any) -> Bills:
     unpaid = _find_key(payload, "numBolletteNonPagate")
     summary = BillsSummary(
         unpaid=int(parse_amount(unpaid)) if parse_amount(unpaid) is not None else None,
-        next_bill=parse_day(_find_key(payload, "prossimaBolletta")),
+        next_bill=_next_bill(_find_key(payload, "prossimaBolletta")),
         balance=parse_amount(_find_key(payload, "balance")),
         debit_total=parse_amount(_find_key(payload, "debitTotal")),
         expired_debit=parse_amount(_find_key(payload, "expiredDebitTotal")),
