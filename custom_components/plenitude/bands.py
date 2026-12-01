@@ -46,6 +46,31 @@ PRICE_FIELDS = {
     PRICE_THREE: (PRICE_F1, PRICE_F2, PRICE_F3),
 }
 
+# Source of the energy price (electricity). ``fixed``: the prices above. ``sensor``: one sensor per band, read from
+# its hourly statistics, ``value x factor + spread``; the prices above are the fallback for the hours the sensor
+# does not cover. Entries without ``price_source`` are ``fixed``.
+PRICE_SOURCE = "price_source"
+SOURCE_FIXED = "fixed"
+SOURCE_SENSOR = "sensor"
+PRICE_SOURCES = (SOURCE_FIXED, SOURCE_SENSOR)
+PRICE_READING = "price_reading"
+READING_MONTHLY = "monthly"  # the last value of each month (an index such as the monthly PUN)
+READING_HOURLY = "hourly"  # the value of each hour (an hourly price such as the hourly PUN)
+PRICE_READINGS = (READING_MONTHLY, READING_HOURLY)
+PRICE_FACTOR = "price_factor"
+PRICE_SPREAD = "price_spread"
+SENSOR_ALL = "price_sensor"
+SENSOR_F1 = "price_sensor_f1"
+SENSOR_F2 = "price_sensor_f2"
+SENSOR_F3 = "price_sensor_f3"
+SENSOR_F23 = "price_sensor_f23"
+SENSOR_FIELDS = {
+    PRICE_NONE: (),
+    PRICE_SINGLE: (SENSOR_ALL,),
+    PRICE_TWO: (SENSOR_F1, SENSOR_F23),
+    PRICE_THREE: (SENSOR_F1, SENSOR_F2, SENSOR_F3),
+}
+
 
 def easter_sunday(year: int) -> date:
     """Gregorian Easter Sunday (anonymous algorithm, Meeus/Jones/Butcher)."""
@@ -78,10 +103,39 @@ def band(local_start: datetime) -> str:
 
 
 def price_signature(options: Mapping[str, Any]) -> str:
-    """Compact description of the configured prices: when it changes, the cost history is rebuilt."""
+    """Compact description of the configured prices: when it changes, the cost history is rebuilt.
+
+    The sensor part is added only for a sensor source, so that the entries with fixed prices keep their signature.
+    """
     mode = options.get(PRICE_MODE, PRICE_NONE)
     values = ",".join(f"{field}={float(options[field])}" for field in PRICE_FIELDS.get(mode, ()))
-    return f"{mode}:{values}"
+    signature = f"{mode}:{values}"
+    if is_sensor_source(options):
+        sensors = ",".join(f"{field}={options.get(field)}" for field in SENSOR_FIELDS.get(mode, ()))
+        signature += (
+            f"|sensor:{sensors},{options.get(PRICE_READING, READING_MONTHLY)},"
+            f"x{float(options.get(PRICE_FACTOR, 1.0))}+{float(options.get(PRICE_SPREAD, 0.0))}"
+        )
+    return signature
+
+
+def is_sensor_source(options: Mapping[str, Any]) -> bool:
+    """The energy price comes from sensors (electricity, with a price mode)."""
+    return options.get(PRICE_SOURCE) == SOURCE_SENSOR and options.get(PRICE_MODE, PRICE_NONE) != PRICE_NONE
+
+
+def sensor_of(band_name: str, options: Mapping[str, Any]) -> str | None:
+    """Sensor of the price of ``band_name``, or ``None`` for fixed prices."""
+    if not is_sensor_source(options):
+        return None
+    mode = options.get(PRICE_MODE, PRICE_NONE)
+    if mode == PRICE_SINGLE:
+        return options.get(SENSOR_ALL)
+    if mode == PRICE_TWO:
+        return options.get(SENSOR_F1 if band_name == F1 else SENSOR_F23)
+    if mode == PRICE_THREE:
+        return options.get({F1: SENSOR_F1, F2: SENSOR_F2, F3: SENSOR_F3}[band_name])
+    return None
 
 
 def price_of(band_name: str, options: Mapping[str, Any]) -> float | None:

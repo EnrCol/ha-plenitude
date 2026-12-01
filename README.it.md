@@ -114,6 +114,20 @@ Plenitude non espone il prezzo della tua offerta, quindi il costo si calcola dai
 | Due fasce (bioraria) | F1 e F23 (F2 + F3) |
 | Tre fasce (multioraria) | F1, F2 e F3 |
 
+**Prezzo da sensori (offerte indicizzate).** Con **Origine del prezzo → Da sensori** il prezzo di ogni fascia viene
+da un sensore in €/kWh, per esempio quello del PUN, un sensore template con la tua formula o un `input_number`:
+prezzo dell'ora = valore × **fattore** + **spread**. Per un'offerta a *PUN Index × 1,1 (perdite) + contributo +
+dispacciamento* scegli il sensore del PUN mono-orario, fattore 1,1 e come spread il resto per kWh (per esempio
+0,02 × 1,1 + 0,02556 = 0,04756).
+- **Lettura mensile**: ogni ora di un mese prende l'ultimo valore di quel mese in ora italiana, come il PUN mensile
+  in bolletta; il mese in corso usa il valore di oggi e viene corretto ai giorni successivi. **Lettura oraria**: ogni
+  ora prende il valore di quell'ora (offerte a PUN orario).
+- I valori si leggono dalle **statistiche orarie** del sensore: serve una `state_class` e lo storico parte da quando il
+  sensore registra. Le ore non coperte prendono il **prezzo di riserva** della fascia.
+- Quando cambia un valore mensile, il costo di tutto lo storico viene ricalcolato.
+- Nelle card la vista per fascia in euro e la scomposizione della bolletta in corso usano il prezzo attuale; il costo
+  totale viene dalla statistica del costo, con il prezzo di ogni ora.
+
 **Altri costi.** Nella stessa pagina scegli **Aggiungi costo**, tutte le volte che serve. Prima indichi del costo:
 - **Nome**: un testo libero, per esempio canone RAI, quota fissa, quota potenza, oneri di sistema, IVA;
 - **Tipologia**: mensile, bimestrale, annuale, €/kW al mese, per kWh o percentuale.

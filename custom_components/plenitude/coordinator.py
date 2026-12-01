@@ -56,7 +56,7 @@ from .api import (
     Supply,
     safe_error,
 )
-from .bands import BANDS, band
+from .bands import BANDS, band, is_sensor_source, price_of
 from .const import (
     CATEGORY_ORDER,
     CATEGORY_PREFIX,
@@ -80,6 +80,7 @@ from .const import (
     supply_key,
 )
 from .costs import COST_SUBENTRY, CostItem, cost_signature, has_cost, hour_price
+from .source_prices import SourcePrices
 from .texts import CATEGORY_NAMES, ENGLISH, ITALIAN, language, text
 
 _LOGGER = logging.getLogger(__name__)
@@ -180,6 +181,8 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         self._lock = asyncio.Lock()
         # Bills of the account: the last list read, kept when a later read fails (fork EnrCol).
         self.bills: Bills | None = None
+        # Energy price read from sensors (fork EnrCol), loaded at every sync; None for fixed prices.
+        self._source: SourcePrices | None = None
         self.bills_updated: datetime | None = None
 
     # ------------------------------------------------------------ statistic ids
@@ -211,10 +214,49 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         return has_cost(self.config_entry.options, self.cost_items)
 
     def _hour_price(self, local_start: datetime) -> float:
-        return hour_price(band(local_start), self.config_entry.options, self.cost_items)
+        hour_band = band(local_start)
+        energy = self._source.energy(hour_band, local_start) if self._source else None
+        return hour_price(hour_band, self.config_entry.options, self.cost_items, energy)
+
+    def current_hour_price(self, band_name: str) -> float:
+        """Price of an hour of ``band_name`` now, for the cards (sensor prices: the current value)."""
+        energy = self._source.energy(band_name, dt_util.now(ROME)) if self._source else None
+        return hour_price(band_name, self.config_entry.options, self.cost_items, energy)
+
+    def current_energy_price(self, band_name: str) -> float | None:
+        """Energy price of ``band_name`` now, for the cards; ``None`` without a price of the energy."""
+        if self._source:
+            return self._source.energy(band_name, dt_util.now(ROME))
+        return price_of(band_name, self.config_entry.options)
 
     def _cost_signature(self) -> str:
-        return cost_signature(self.config_entry.options, self.cost_items)
+        signature = cost_signature(self.config_entry.options, self.cost_items)
+        if self._source is not None and signature != "none":
+            signature += f"|src={self._source.digest()}"
+        return signature
+
+    async def _load_source_prices(self) -> None:
+        """Read the hourly statistics of the price sensors (fork EnrCol)."""
+        options = self.config_entry.options
+        if self.commodity != COMMODITY_POWER or not is_sensor_source(options):
+            self._source = None
+            return
+        source = SourcePrices(options)
+        ids = source.entity_ids
+        if ids:
+            stats = await self._recorder(
+                statistics_during_period, datetime(2000, 1, 1, tzinfo=UTC), None, ids, "hour", None, {"mean"}
+            )
+            for entity_id in ids:
+                values = {
+                    dt_util.utc_from_timestamp(row["start"]): float(row["mean"])
+                    for row in stats.get(entity_id, [])
+                    if row.get("mean") is not None
+                }
+                source.set_values(entity_id, values)
+                if not values:
+                    _LOGGER.warning("Plenitude: no hourly statistics for the price sensor %s", entity_id)
+        self._source = source
 
     @property
     def first_day(self) -> date | None:
@@ -536,6 +578,7 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
             _LOGGER.warning("Plenitude: bills not updated: %s", safe_error(err))
 
     async def _sync(self) -> PlenitudeData:
+        await self._load_source_prices()
         today = dt_util.now(ROME).date()
         yesterday = today - timedelta(days=1)
         last = await self._recorder(get_last_statistics, 1, self.energy_id, True, {"sum"})

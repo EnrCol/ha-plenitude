@@ -22,6 +22,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -32,7 +34,23 @@ from homeassistant.helpers.selector import (
 )
 
 from .api import PlenitudeAuthError, PlenitudeClient, PlenitudeError, PlenitudeSessionExpired, Supply, safe_error
-from .bands import PRICE_FIELDS, PRICE_MODE, PRICE_MODES, PRICE_NONE, PRICE_SINGLE
+from .bands import (
+    PRICE_FACTOR,
+    PRICE_FIELDS,
+    PRICE_MODE,
+    PRICE_MODES,
+    PRICE_NONE,
+    PRICE_READING,
+    PRICE_READINGS,
+    PRICE_SINGLE,
+    PRICE_SOURCE,
+    PRICE_SOURCES,
+    PRICE_SPREAD,
+    READING_MONTHLY,
+    SENSOR_FIELDS,
+    SOURCE_FIXED,
+    SOURCE_SENSOR,
+)
 from .const import COMMODITY_GAS, COMMODITY_POWER, CONF_COMMODITY, CONF_SUPPLY, DOMAIN, supply_key
 from .const import VERSION as INTEGRATION_VERSION
 from .coordinator import PlenitudeConfigEntry, commodity
@@ -74,6 +92,9 @@ GAS_PRICE_SELECTOR = TextSelector(TextSelectorConfig(suffix="€/Smc"))
 # Gas has no bands: no price or a single price per Smc.
 GAS_PRICE_MODES = (PRICE_NONE, PRICE_SINGLE)
 PRICE_RANGE = (0.0, 10.0)
+# Price from sensors (fork EnrCol): value x factor + spread. A factor of 0.001 turns EUR/MWh into EUR/kWh.
+FACTOR_RANGE = (0.0, 100.0)
+SPREAD_RANGE = (-10.0, 10.0)
 AMOUNT_RANGE = (-100000.0, 100000.0)  # negative for discounts and bonuses
 POWER_RANGE = (0.1, 999.0)
 PERCENT_RANGE = (-100.0, 100.0)
@@ -285,21 +306,92 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
             self._mode = user_input[PRICE_MODE]
             if self._mode == PRICE_NONE:
                 return self.async_create_entry(data={PRICE_MODE: PRICE_NONE})
-            return await (self.async_step_gas_price() if self._gas else self.async_step_prices())
+            if self._gas:
+                return await self.async_step_gas_price()
+            if user_input.get(PRICE_SOURCE) == SOURCE_SENSOR:
+                return await self.async_step_sensors()
+            return await self.async_step_prices()
         modes = GAS_PRICE_MODES if self._gas else PRICE_MODES
+        current = self.config_entry.options
+        fields: dict[Any, Any] = {
+            vol.Required(PRICE_MODE, default=current.get(PRICE_MODE, PRICE_NONE)): SelectSelector(
+                SelectSelectorConfig(options=list(modes), mode=SelectSelectorMode.LIST, translation_key=PRICE_MODE)
+            )
+        }
+        if not self._gas:
+            fields[vol.Required(PRICE_SOURCE, default=current.get(PRICE_SOURCE, SOURCE_FIXED))] = SelectSelector(
+                SelectSelectorConfig(
+                    options=list(PRICE_SOURCES), mode=SelectSelectorMode.LIST, translation_key=PRICE_SOURCE
+                )
+            )
+        return self.async_show_form(step_id="gas" if self._gas else "init", data_schema=vol.Schema(fields))
+
+    async def async_step_sensors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Price from sensors (fork EnrCol): a sensor per band, how to read it, factor and spread, and the fixed
+        prices for the hours the sensors do not cover."""
+        sensors = SENSOR_FIELDS[self._mode]
+        fallbacks = PRICE_FIELDS[self._mode]
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data: dict[str, Any] = {
+                PRICE_MODE: self._mode,
+                PRICE_SOURCE: SOURCE_SENSOR,
+                PRICE_READING: user_input.get(PRICE_READING, READING_MONTHLY),
+            }
+            for field in sensors:
+                entity_id = user_input.get(field)
+                state = self.hass.states.get(entity_id) if entity_id else None
+                unit = str((state.attributes.get("unit_of_measurement") if state else "") or "")
+                if state is None:
+                    errors[field] = "sensor_not_found"
+                elif unit and "wh" not in unit.lower():
+                    errors[field] = "sensor_unit"
+                else:
+                    data[field] = entity_id
+            for field, bounds, default in ((PRICE_FACTOR, FACTOR_RANGE, 1.0), (PRICE_SPREAD, SPREAD_RANGE, 0.0)):
+                raw = user_input.get(field)
+                if raw in (None, ""):
+                    data[field] = default
+                    continue
+                number, error = parse_number(raw, *bounds)
+                if number is None or error:
+                    errors[field] = "invalid_factor" if field == PRICE_FACTOR else "invalid_spread"
+                else:
+                    data[field] = number
+            for field in fallbacks:
+                price, error = parse_number(user_input.get(field), *PRICE_RANGE)
+                if price is None or error:
+                    errors[field] = "invalid_price"
+                else:
+                    data[field] = price
+            if not errors:
+                return self.async_create_entry(data=data)
+        current = self.config_entry.options
+        schema_fields: dict[Any, Any] = {
+            vol.Required(field): EntitySelector(EntitySelectorConfig(domain="sensor")) for field in sensors
+        }
+        schema_fields[vol.Required(PRICE_READING, default=current.get(PRICE_READING, READING_MONTHLY))] = (
+            SelectSelector(
+                SelectSelectorConfig(
+                    options=list(PRICE_READINGS), mode=SelectSelectorMode.LIST, translation_key=PRICE_READING
+                )
+            )
+        )
+        schema_fields[vol.Required(PRICE_FACTOR)] = TextSelector()
+        schema_fields[vol.Required(PRICE_SPREAD)] = TextSelector(TextSelectorConfig(suffix="€/kWh"))
+        for field in fallbacks:
+            schema_fields[vol.Required(field)] = PRICE_SELECTOR
+        lang = self.hass.config.language
+        known: dict[str, Any] = {field: current[field] for field in sensors if field in current}
+        known[PRICE_FACTOR] = format_number(float(current.get(PRICE_FACTOR, 1.0)), lang)
+        known[PRICE_SPREAD] = format_number(float(current.get(PRICE_SPREAD, 0.0)), lang)
+        known |= {field: format_number(current[field], lang) for field in fallbacks if field in current}
+        if user_input:
+            known |= user_input
         return self.async_show_form(
-            step_id="gas" if self._gas else "init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        PRICE_MODE, default=self.config_entry.options.get(PRICE_MODE, PRICE_NONE)
-                    ): SelectSelector(
-                        SelectSelectorConfig(
-                            options=list(modes), mode=SelectSelectorMode.LIST, translation_key=PRICE_MODE
-                        )
-                    )
-                }
-            ),
+            step_id="sensors",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(schema_fields), known),
+            errors=errors,
         )
 
     async def async_step_gas(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

@@ -47,7 +47,11 @@
         "title": "Prezzo dell'energia",
         "description": "Plenitude non espone il prezzo dell'offerta: indicalo tu per avere anche il costo. Se lo cambi, il costo di tutto lo storico viene ricalcolato. Gli altri costi (quote fisse, quota potenza, canone RAI, oneri per kWh) si aggiungono con **Aggiungi costo** nella pagina dell'integrazione.",
         "data": {
-          "price_mode": "Tipo di prezzo"
+          "price_mode": "Tipo di prezzo",
+          "price_source": "Origine del prezzo"
+        },
+        "data_description": {
+          "price_source": "Fisso: i prezzi della tua offerta. Da sensori: un'offerta indicizzata (al PUN, per esempio), letta da un sensore per fascia."
         }
       },
       "prices": {
@@ -84,10 +88,39 @@
         "data_description": {
           "price": "Euro per Smc."
         }
+      },
+      "sensors": {
+        "title": "Prezzo da sensori",
+        "description": "Il prezzo dell'energia di ogni ora è il valore del sensore della sua fascia moltiplicato per il fattore, più lo spread: per un'offerta a PUN Index × 1,1 (perdite) + 0,04756 scegli il sensore del PUN, fattore 1,1 e spread 0,04756. I sensori si leggono dalle loro statistiche orarie (serve una state class): lo storico parte da quando il sensore registra, e le ore precedenti prendono il prezzo di riserva. Quando cambia un valore mensile, il costo di tutto lo storico viene ricalcolato.",
+        "data": {
+          "price_sensor": "Sensore del prezzo",
+          "price_sensor_f1": "Sensore della fascia F1",
+          "price_sensor_f2": "Sensore della fascia F2",
+          "price_sensor_f3": "Sensore della fascia F3",
+          "price_sensor_f23": "Sensore della fascia F23 (F2 + F3)",
+          "price_reading": "Lettura",
+          "price_factor": "Fattore",
+          "price_spread": "Spread",
+          "price": "Prezzo di riserva",
+          "price_f1": "Prezzo di riserva F1",
+          "price_f2": "Prezzo di riserva F2",
+          "price_f3": "Prezzo di riserva F3",
+          "price_f23": "Prezzo di riserva F23"
+        },
+        "data_description": {
+          "price_reading": "Mensile: ogni ora di un mese prende l'ultimo valore di quel mese, come un indice mensile (PUN mono-orario). Oraria: ogni ora prende il valore di quell'ora.",
+          "price_factor": "Per esempio 1,1 per le perdite, oppure 0,001 per un sensore in euro per MWh.",
+          "price_spread": "Euro per kWh aggiunti a ogni ora, negativo per uno sconto.",
+          "price": "Euro per kWh per le ore che il sensore non copre."
+        }
       }
     },
     "error": {
-      "invalid_price": "Inserisci un prezzo tra 0 e 10 euro, con la virgola o il punto per i decimali (al massimo 6), senza separatori delle migliaia."
+      "invalid_price": "Inserisci un prezzo tra 0 e 10 euro, con la virgola o il punto per i decimali (al massimo 6), senza separatori delle migliaia.",
+      "sensor_not_found": "Il sensore non esiste o non ha uno stato.",
+      "sensor_unit": "Il sensore non è un prezzo per kWh o MWh.",
+      "invalid_factor": "Inserisci un fattore tra 0 e 100, con la virgola o il punto per i decimali (al massimo 6).",
+      "invalid_spread": "Inserisci uno spread tra -10 e 10 euro per kWh, con la virgola o il punto per i decimali (al massimo 6)."
     }
   },
   "selector": {
@@ -107,6 +140,18 @@
         "per_kw_monthly": "€/kW al mese",
         "per_kwh": "Per kWh (per Smc per il gas)",
         "percent": "Percentuale (per esempio IVA)"
+      }
+    },
+    "price_source": {
+      "options": {
+        "fixed": "Prezzi fissi",
+        "sensor": "Da sensori (offerta indicizzata)"
+      }
+    },
+    "price_reading": {
+      "options": {
+        "monthly": "Mensile (ultimo valore del mese)",
+        "hourly": "Oraria (valore di ogni ora)"
       }
     }
   },

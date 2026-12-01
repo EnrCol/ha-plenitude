@@ -138,11 +138,17 @@ def has_cost(options: Mapping[str, Any], items: Iterable[CostItem]) -> bool:
     return options.get(PRICE_MODE, PRICE_NONE) != PRICE_NONE or any(True for _ in items)
 
 
-def hour_price(band_name: str, options: Mapping[str, Any], items: Iterable[CostItem]) -> float:
+def hour_price(
+    band_name: str, options: Mapping[str, Any], items: Iterable[CostItem], energy: float | None = None
+) -> float:
     """Price (EUR/kWh) of an hour in ``band_name``: energy price of the band plus the costs per kWh, the
-    percentages applied to the energy and to the costs that are not exempt."""
+    percentages applied to the energy and to the costs that are not exempt.
+
+    ``energy`` replaces the configured price of the band (the price read from a sensor for that hour).
+    """
     items = list(items)
-    taxed = (price_of(band_name, options) or 0.0) + per_kwh_extra(items)
+    energy_price = energy if energy is not None else (price_of(band_name, options) or 0.0)
+    taxed = energy_price + per_kwh_extra(items)
     return taxed * (1 + percent_rate(items)) + per_kwh_extra(items, exempt=True)
 
 

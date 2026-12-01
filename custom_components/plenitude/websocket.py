@@ -13,10 +13,9 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
-from .bands import BANDS, PRICE_MODE, PRICE_NONE, price_of
+from .bands import BANDS, PRICE_MODE, PRICE_NONE
 from .const import CATEGORY_ORDER, COMMODITY_POWER, DOMAIN, STAT_COST, STAT_ENERGY
 from .coordinator import CURRENCY, PlenitudeCoordinator
-from .costs import hour_price
 
 
 def entry_info(entry_id: str, title: str, coordinator: PlenitudeCoordinator) -> dict[str, Any]:
@@ -31,12 +30,13 @@ def entry_info(entry_id: str, title: str, coordinator: PlenitudeCoordinator) -> 
         "last_day": data.last_day.isoformat() if data and data.last_day else None,
         "price_mode": options.get(PRICE_MODE, PRICE_NONE),
         # Energy price of each band (0 without a price of the energy); None when there is no cost at all.
-        "prices": {name: price_of(name, options) or 0.0 for name in BANDS} if coordinator.has_cost else None,
+        # With prices from sensors (fork EnrCol): the current price, the cost statistic has the price of each hour.
+        "prices": {name: coordinator.current_energy_price(name) or 0.0 for name in BANDS}
+        if coordinator.has_cost
+        else None,
         # Price of an hour of each band as in the cost statistic: energy and costs per kWh, with the percentages.
         "hour_prices": (
-            {name: hour_price(name, options, coordinator.cost_items) for name in BANDS}
-            if coordinator.has_cost
-            else None
+            {name: coordinator.current_hour_price(name) for name in BANDS} if coordinator.has_cost else None
         ),
         # Additional costs: the cards count the periodic ones in full (``yearly``: euro per year, without the
         # percentages; None for the costs per kWh and for the percentages) and apply the percentages to those

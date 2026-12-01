@@ -47,7 +47,11 @@
         "title": "Energy price",
         "description": "Plenitude does not expose the price of the offer: enter it to get the cost too. If you change it, the cost of the whole history is recomputed. Other costs (fixed fees, power fee, TV licence, charges per kWh) are added with **Add cost** in the integration page.",
         "data": {
-          "price_mode": "Price type"
+          "price_mode": "Price type",
+          "price_source": "Price source"
+        },
+        "data_description": {
+          "price_source": "Fixed: the prices of your offer. From sensors: an indexed offer (PUN, for example), read from one sensor per band."
         }
       },
       "prices": {
@@ -84,10 +88,39 @@
         "data_description": {
           "price": "Euro per Smc."
         }
+      },
+      "sensors": {
+        "title": "Price from sensors",
+        "description": "The energy price of each hour is the value of the sensor of its band multiplied by the factor, plus the spread: for an offer at PUN Index x 1.1 (losses) + 0.04756, choose the PUN sensor, factor 1.1 and spread 0.04756. The sensors are read from their hourly statistics (they need a state class): the history starts when the sensor started recording, and the hours before take the fallback price. When a monthly value changes, the cost of the whole history is recomputed.",
+        "data": {
+          "price_sensor": "Price sensor",
+          "price_sensor_f1": "Sensor of band F1",
+          "price_sensor_f2": "Sensor of band F2",
+          "price_sensor_f3": "Sensor of band F3",
+          "price_sensor_f23": "Sensor of band F23 (F2 + F3)",
+          "price_reading": "Reading",
+          "price_factor": "Factor",
+          "price_spread": "Spread",
+          "price": "Fallback price",
+          "price_f1": "Fallback price F1",
+          "price_f2": "Fallback price F2",
+          "price_f3": "Fallback price F3",
+          "price_f23": "Fallback price F23"
+        },
+        "data_description": {
+          "price_reading": "Monthly: every hour of a month takes the last value of that month, as a monthly index (PUN mono-orario). Hourly: each hour takes the value of that hour.",
+          "price_factor": "For example 1.1 for the losses, or 0.001 for a sensor in euro per MWh.",
+          "price_spread": "Euro per kWh added to every hour, negative for a discount.",
+          "price": "Euro per kWh for the hours the sensor does not cover."
+        }
       }
     },
     "error": {
-      "invalid_price": "Enter a price between 0 and 10 euro, with a comma or a point for the decimals (at most 6), without thousands separators."
+      "invalid_price": "Enter a price between 0 and 10 euro, with a comma or a point for the decimals (at most 6), without thousands separators.",
+      "sensor_not_found": "The sensor does not exist or has no state.",
+      "sensor_unit": "The sensor is not a price per kWh or MWh.",
+      "invalid_factor": "Enter a factor between 0 and 100, with a comma or a point for the decimals (at most 6).",
+      "invalid_spread": "Enter a spread between -10 and 10 euro per kWh, with a comma or a point for the decimals (at most 6)."
     }
   },
   "selector": {
@@ -107,6 +140,18 @@
         "per_kw_monthly": "Per kW per month",
         "per_kwh": "Per kWh (per Smc for gas)",
         "percent": "Percentage (VAT, for example)"
+      }
+    },
+    "price_source": {
+      "options": {
+        "fixed": "Fixed prices",
+        "sensor": "From sensors (indexed offer)"
+      }
+    },
+    "price_reading": {
+      "options": {
+        "monthly": "Monthly (last value of the month)",
+        "hourly": "Hourly (value of each hour)"
       }
     }
   },

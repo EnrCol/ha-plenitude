@@ -114,6 +114,20 @@ Plenitude does not expose the price of your offer, so the cost is computed from 
 | Two bands | F1 and F23 (F2 + F3) |
 | Three bands | F1, F2 and F3 |
 
+**Price from sensors (indexed offers).** With **Price source → From sensors** the price of each band comes from a
+sensor in €/kWh, for example the PUN one, a template sensor with your own formula or an `input_number`: price of the
+hour = value × **factor** + **spread**. For an offer at *PUN Index × 1.1 (losses) + contribution + dispatching*
+choose the PUN mono-orario sensor, factor 1.1 and as spread the rest per kWh (for example 0.02 × 1.1 + 0.02556 =
+0.04756).
+- **Monthly reading**: every hour of a month takes the last value of that month in Italian time, as the monthly PUN
+  of the bill; the month in progress uses today's value and is corrected on the following days. **Hourly reading**:
+  each hour takes the value of that hour (offers at hourly PUN).
+- The values are read from the **hourly statistics** of the sensor: it needs a `state_class`, and the history starts
+  when the sensor started recording. The hours not covered take the **fallback price** of the band.
+- When a monthly value changes, the cost of the whole history is recomputed.
+- In the cards the bands view in euro and the breakdown of the current bill use the current price; the total cost
+  comes from the cost statistic, with the price of each hour.
+
 **Other costs.** In the same page select **Add cost**, as many times as you need. First the cost's:
 - **Name**: free text, for example TV licence, fixed fee, power fee, system charges, VAT;
 - **Type**: monthly, every two months, yearly, per kW per month, per kWh or percentage.

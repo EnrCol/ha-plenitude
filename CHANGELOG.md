@@ -4,12 +4,19 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
-## 0.6.0+enrcol.1 (fork EnrCol)
+## Fork EnrCol (based on 0.6.0)
+
+Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 - Bills of the account for electricity entries: last bill (amount, with the last 12 bills as attribute), issue
   and due date, status, amount to pay, overdue amount, unpaid bills, next bill. Read from
   `serviceDAp/c360/api/conti/{account}/bollette` at every update; a failure keeps the last list and never stops
   the consumption.
+- Energy price from sensors, for indexed offers: one sensor per band (single, F1/F23 or F1/F2/F3), read from its
+  hourly statistics with a monthly reading (last value of the month, as the monthly PUN of the bill) or an hourly
+  one, `value x factor + spread`, with the fixed prices as fallback for the hours the sensors do not cover. When a
+  monthly value changes, the cost history is rebuilt. The cards use the current price for the bands view and the
+  breakdown of the bill card.
 
 ## [Unreleased]
 
