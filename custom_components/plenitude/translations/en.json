@@ -129,6 +129,30 @@
       },
       "costo_ultimo_mese": {
         "name": "Gas cost of the last month"
+      },
+      "ultima_bolletta": {
+        "name": "Last bill"
+      },
+      "emissione_ultima_bolletta": {
+        "name": "Issue date of the last bill"
+      },
+      "scadenza_ultima_bolletta": {
+        "name": "Due date of the last bill"
+      },
+      "stato_ultima_bolletta": {
+        "name": "Status of the last bill"
+      },
+      "importo_da_pagare": {
+        "name": "Amount to pay"
+      },
+      "importo_scaduto": {
+        "name": "Overdue amount"
+      },
+      "bollette_non_pagate": {
+        "name": "Unpaid bills"
+      },
+      "prossima_bolletta": {
+        "name": "Next bill"
       }
     }
   },

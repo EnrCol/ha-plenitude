@@ -4,6 +4,13 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [semantic versioning](https://semver.org/).
 
+## 0.6.0+enrcol.1 (fork EnrCol)
+
+- Bills of the account for electricity entries: last bill (amount, with the last 12 bills as attribute), issue
+  and due date, status, amount to pay, overdue amount, unpaid bills, next bill. Read from
+  `serviceDAp/c360/api/conti/{account}/bollette` at every update; a failure keeps the last list and never stops
+  the consumption.
+
 ## [Unreleased]
 
 ### Fixed

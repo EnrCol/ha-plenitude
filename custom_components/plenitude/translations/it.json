@@ -129,6 +129,30 @@
       },
       "costo_ultimo_mese": {
         "name": "Costo gas dell'ultimo mese"
+      },
+      "ultima_bolletta": {
+        "name": "Ultima bolletta"
+      },
+      "emissione_ultima_bolletta": {
+        "name": "Emissione ultima bolletta"
+      },
+      "scadenza_ultima_bolletta": {
+        "name": "Scadenza ultima bolletta"
+      },
+      "stato_ultima_bolletta": {
+        "name": "Stato ultima bolletta"
+      },
+      "importo_da_pagare": {
+        "name": "Importo da pagare"
+      },
+      "importo_scaduto": {
+        "name": "Importo scaduto"
+      },
+      "bollette_non_pagate": {
+        "name": "Bollette non pagate"
+      },
+      "prossima_bolletta": {
+        "name": "Prossima bolletta"
       }
     }
   },

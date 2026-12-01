@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +13,7 @@ from custom_components.plenitude.api import (
     CATEGORIES,
     ROME,
     Account,
+    Bills,
     DayConsumption,
     MonthConsumption,
     PlenitudeBadRequest,
@@ -19,6 +21,7 @@ from custom_components.plenitude.api import (
     PlenitudeSessionExpired,
     Reading,
     Supply,
+    parse_bills,
 )
 
 pytest_plugins = "pytest_homeassistant_custom_component"
@@ -55,6 +58,10 @@ class FakePortal:
     renewals: int = 0
     expire_next: int = 0  # the next requests of days find the portal session over (HTTP 406)
     down: bool = False  # the customer area cannot be reached
+    # Bills (fork EnrCol): the answer of the bills service, or an exception to raise.
+    bills_answer: Any = None
+    bills_error: BaseException | None = None
+    bills_requests: int = 0
 
     def available(self, day: date) -> bool:
         return day in self.days and day not in self.hidden
@@ -85,6 +92,12 @@ class FakeClient:
 
     def import_state(self, state) -> None:
         return None
+
+    async def get_bills(self, account) -> Bills:
+        self.portal.bills_requests += 1
+        if self.portal.bills_error is not None:
+            raise self.portal.bills_error
+        return parse_bills(self.portal.bills_answer or {})
 
     async def get_account(self) -> Account:
         self.portal.account_requests += 1

@@ -45,6 +45,7 @@ from .api import (
     CATEGORIES,
     ROME,
     Account,
+    Bills,
     DayConsumption,
     MonthConsumption,
     PlenitudeAuthError,
@@ -109,6 +110,8 @@ class PlenitudeData:
     last_month: date | None = None
     last_month_volume: float | None = None
     last_month_cost: float | None = None
+    # Bills of the account (electricity entries only; fork EnrCol), the last list read.
+    bills: Bills | None = None
 
 
 def _days(first: date, last: date) -> Iterator[date]:
@@ -175,6 +178,9 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         # Portal names of the categories (Italian), updated with the data.
         self.category_names = dict(CATEGORY_NAMES[ITALIAN])
         self._lock = asyncio.Lock()
+        # Bills of the account: the last list read, kept when a later read fails (fork EnrCol).
+        self.bills: Bills | None = None
+        self.bills_updated: datetime | None = None
 
     # ------------------------------------------------------------ statistic ids
 
@@ -501,7 +507,11 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         async with self._lock:
             self._refused, self._refusal = [], None
             try:
-                return await self._sync()
+                result = await self._sync()
+                if self.commodity == COMMODITY_POWER:
+                    await self._update_bills()
+                result.bills = self.bills
+                return result
             except (PlenitudeError, aiohttp.ClientError, TimeoutError) as err:
                 raise UpdateFailed(
                     translation_domain=DOMAIN,
@@ -510,6 +520,20 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
                 ) from err
             finally:
                 self._report_refused()
+
+    async def _update_bills(self) -> None:
+        """Read the bills of the account. A failure keeps the last list and never stops the consumption."""
+        account = self._account
+        if account is None:
+            return
+        try:
+            self.bills = await self._call(lambda: self.client.get_bills(account))
+            self.bills_updated = dt_util.utcnow()
+            await self._save()
+        except ConfigEntryAuthFailed:
+            raise  # the login is refused: the consumption would fail the same way
+        except Exception as err:
+            _LOGGER.warning("Plenitude: bills not updated: %s", safe_error(err))
 
     async def _sync(self) -> PlenitudeData:
         today = dt_util.now(ROME).date()

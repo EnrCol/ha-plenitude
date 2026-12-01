@@ -762,3 +762,204 @@ class PlenitudeClient:
         """Monthly consumption per time band F1/F2/F3 (kWh, billing data), raw as returned."""
         data = await self._service("GET", "/api/consumptionData", params={"codiceContoCliente": account.account_code})
         return (data or {}).get("supplies", [])
+
+    async def get_bills(self, account: Account) -> Bills:
+        """Bills of the account. ``{conto}`` is the account code; the client code is tried if it is refused."""
+        last_error: PlenitudeError | None = None
+        for code in dict.fromkeys((account.account_code, account.client_code)):
+            try:
+                data = await self._service("GET", f"/c360/api/conti/{code}/bollette")
+            except PlenitudeBadRequest as err:
+                last_error = err
+                continue
+            except PlenitudeError as err:
+                if "HTTP 404" in str(err):
+                    last_error = err
+                    continue
+                raise
+            _LOGGER.debug("Bills: answer structure %s", bills_shape(data))
+            return parse_bills(data)
+        raise last_error or PlenitudeError("bills: no account code")
+
+
+# ------------------------------------------------------------------ bills (fork EnrCol)
+# ``GET /serviceDAp/c360/api/conti/{conto}/bollette`` (seen on 2026-11-26): the list ``bollette`` and a summary of
+# the account. Field names come from that capture; the formats of dates and amounts were not recorded, so the
+# parsers accept the common ones (ISO, dd/mm/yyyy, epoch ms; numbers or Italian strings).
+
+BILL_SUMMARY_KEYS = (
+    "numBolletteNonPagate",
+    "prossimaBolletta",
+    "balance",
+    "debitTotal",
+    "expiredDebitTotal",
+    "notExpiredDebitTotal",
+    "creditTotal",
+    "statoConto",
+)
+
+
+@dataclass
+class Bill:
+    """One bill of the account (personal data: the number is shown, never logged)."""
+
+    number: str | None
+    bill_id: str | None
+    issued: date | None
+    due: date | None
+    amount: float | None
+    paid: float | None
+    to_pay: float | None
+    status: str | None
+    status_view: str | None
+    payment_method: str | None
+    document_type: str | None
+    pdf_id: str | None
+    installments: bool
+
+
+@dataclass
+class BillsSummary:
+    unpaid: int | None = None
+    next_bill: date | None = None
+    balance: float | None = None
+    debit_total: float | None = None
+    expired_debit: float | None = None
+    not_expired_debit: float | None = None
+    credit_total: float | None = None
+    account_status: str | None = None
+
+
+@dataclass
+class Bills:
+    items: list[Bill]  # newest first
+    summary: BillsSummary
+
+    @property
+    def latest(self) -> Bill | None:
+        return self.items[0] if self.items else None
+
+
+def parse_amount(value: Any) -> float | None:
+    """Euro amount from a number or a string such as ``"1.234,56"``, ``"192,92 €"`` or ``"192.92"``."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    text_value = re.sub(r"[^\d,.\-]", "", str(value))
+    if not text_value or text_value in "-.,":
+        return None
+    if "," in text_value:
+        text_value = text_value.replace(".", "").replace(",", ".")
+    elif text_value.count(".") > 1:
+        text_value = text_value.replace(".", "")
+    try:
+        return float(text_value)
+    except ValueError:
+        return None
+
+
+def parse_day(value: Any) -> date | None:
+    """Date from ``YYYY-MM-DD[...]``, ``DD/MM/YYYY``, ``DD-MM-YYYY`` or epoch milliseconds."""
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        seconds = value / 1000 if value > 10**11 else value
+        return datetime.fromtimestamp(seconds, UTC).astimezone(ROME).date()
+    text_value = str(value).strip()
+    if text_value.isdigit():
+        return parse_day(int(text_value))
+    match = re.match(r"(\d{4})-(\d{2})-(\d{2})(T[\d:.]+)?(Z|[+-]\d{2}:?\d{2})?", text_value)
+    if match:
+        if match.group(4) and match.group(5):  # a moment with its offset: the day in Rome
+            try:
+                moment = datetime.fromisoformat(text_value.replace("Z", "+00:00"))
+                return moment.astimezone(ROME).date()
+            except ValueError:
+                pass
+        return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    match = re.match(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", text_value)
+    if match:
+        return date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+    return None
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "s", "si", "sì", "y", "yes", "1")
+    return bool(value)
+
+
+def _text(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
+def _find_key(payload: Any, key: str, depth: int = 0) -> Any:
+    """First value of ``key`` in nested dicts and lists (the summary may sit beside or above the list)."""
+    if depth > 5:
+        return None
+    if isinstance(payload, dict):
+        if key in payload:
+            return payload[key]
+        values = payload.values()
+    elif isinstance(payload, list):
+        values = payload
+    else:
+        return None
+    for item in values:
+        if isinstance(item, (dict, list)):
+            found = _find_key(item, key, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def parse_bills(payload: Any) -> Bills:
+    raw = _find_key(payload, "bollette")
+    items: list[Bill] = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        items.append(
+            Bill(
+                number=_text(entry.get("numeroBolletta")),
+                bill_id=_text(entry.get("idFattura")),
+                issued=parse_day(entry.get("emissione")),
+                due=parse_day(entry.get("scadenza")),
+                amount=parse_amount(entry.get("importo")),
+                paid=parse_amount(entry.get("importoVersato")),
+                to_pay=parse_amount(entry.get("importoPagare")),
+                status=_text(entry.get("statoPagamento")),
+                status_view=_text(entry.get("statoBollettaView")),
+                payment_method=_text(entry.get("metodoPagamento")),
+                document_type=_text(entry.get("documentType")),
+                pdf_id=_text(entry.get("idProtocolloDocPdf")),
+                installments=_flag(entry.get("fatturaRateizzata")) or _flag(entry.get("ratePresenti")),
+            )
+        )
+    items.sort(key=lambda bill: (bill.issued or date.min, bill.number or ""), reverse=True)
+    unpaid = _find_key(payload, "numBolletteNonPagate")
+    summary = BillsSummary(
+        unpaid=int(parse_amount(unpaid)) if parse_amount(unpaid) is not None else None,
+        next_bill=parse_day(_find_key(payload, "prossimaBolletta")),
+        balance=parse_amount(_find_key(payload, "balance")),
+        debit_total=parse_amount(_find_key(payload, "debitTotal")),
+        expired_debit=parse_amount(_find_key(payload, "expiredDebitTotal")),
+        not_expired_debit=parse_amount(_find_key(payload, "notExpiredDebitTotal")),
+        credit_total=parse_amount(_find_key(payload, "creditTotal")),
+        account_status=_text(_find_key(payload, "statoConto")),
+    )
+    return Bills(items=items, summary=summary)
+
+
+def bills_shape(payload: Any, depth: int = 0) -> Any:
+    """Structure of the answer without values, for the debug log and the diagnostics."""
+    if depth > 4:
+        return "…"
+    if isinstance(payload, dict):
+        return {key: bills_shape(value, depth + 1) for key, value in list(payload.items())[:40]}
+    if isinstance(payload, list):
+        return [bills_shape(payload[0], depth + 1), f"<{len(payload)}>"] if payload else []
+    return type(payload).__name__
