@@ -71,6 +71,7 @@ from .const import (
     LOGIN_PAUSE,
     RECHECK_DAYS,
     REQUEST_PAUSE,
+    RETRY_INTERVALS,
     SESSION_EXPIRATION,
     STAT_COST,
     STAT_ENERGY,
@@ -183,6 +184,8 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         self.bills: Bills | None = None
         # Energy price read from sensors (fork EnrCol), loaded at every sync; None for fixed prices.
         self._source: SourcePrices | None = None
+        # Failed syncs in a row (fork EnrCol): the next attempt comes sooner, see ``RETRY_INTERVALS``.
+        self._failures = 0
         self.bills_updated: datetime | None = None
 
     # ------------------------------------------------------------ statistic ids
@@ -549,19 +552,49 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         async with self._lock:
             self._refused, self._refusal = [], None
             try:
-                result = await self._sync()
+                try:
+                    result = await self._sync()
+                except (PlenitudeError, aiohttp.ClientError, TimeoutError) as err:
+                    failure: UpdateFailed = UpdateFailed(
+                        translation_domain=DOMAIN,
+                        translation_key="communication_error",
+                        translation_placeholders={"error": safe_error(err)},
+                    )
+                    failure.__cause__ = err
+                    return await self._after_failure(failure)
+                except UpdateFailed as err:
+                    return await self._after_failure(err)
                 if self.commodity == COMMODITY_POWER:
                     await self._update_bills()
                 result.bills = self.bills
+                if self._failures:
+                    _LOGGER.info("Plenitude: customer area reachable again after %d failed syncs", self._failures)
+                self._failures = 0
+                self.update_interval = UPDATE_INTERVAL
                 return result
-            except (PlenitudeError, aiohttp.ClientError, TimeoutError) as err:
-                raise UpdateFailed(
-                    translation_domain=DOMAIN,
-                    translation_key="communication_error",
-                    translation_placeholders={"error": safe_error(err)},
-                ) from err
             finally:
                 self._report_refused()
+
+    async def _after_failure(self, failure: UpdateFailed) -> PlenitudeData:
+        """A sync failed (fork EnrCol): try again sooner, still read the bills, and after a restart or a reload
+        show what the recorder already has instead of empty sensors. Otherwise the failure is raised as before."""
+        delay = RETRY_INTERVALS[self._failures] if self._failures < len(RETRY_INTERVALS) else UPDATE_INTERVAL
+        self._failures += 1
+        self.update_interval = delay
+        _LOGGER.warning("Plenitude: sync failed (%s), next attempt in %d minutes", failure, delay.total_seconds() // 60)
+        if self.commodity == COMMODITY_POWER:
+            await self._update_bills()
+        if self.data is not None:
+            raise failure
+        try:
+            stored = await self._summary()
+        except Exception as err:
+            _LOGGER.debug("Plenitude: stored data not available: %s", err)
+            raise failure from err
+        if stored.last_day is None and stored.last_month is None:
+            raise failure  # nothing imported yet (first import): the failure stays visible
+        stored.bills = self.bills
+        return stored
 
     async def _update_bills(self) -> None:
         """Read the bills of the account. A failure keeps the last list and never stops the consumption."""

@@ -26,6 +26,8 @@ LOGIN_PAUSE = timedelta(minutes=15)
 
 # Data arrive about two days late, once a day: a few checks a day are enough.
 UPDATE_INTERVAL = timedelta(hours=6)
+# After a failed sync (fork EnrCol): the next attempts, then UPDATE_INTERVAL again.
+RETRY_INTERVALS = tuple(timedelta(minutes=m) for m in (10, 20, 40, 80, 160))
 # Days without data in this window are asked again (once a day), in case they arrive late.
 RECHECK_DAYS = 14
 # First import: walk back until this many consecutive days without data, at most HISTORY_MAX_DAYS.

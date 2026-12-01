@@ -17,6 +17,10 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
   one, `value x factor + spread`, with the fixed prices as fallback for the hours the sensors do not cover. When a
   monthly value changes, the cost history is rebuilt. The cards use the current price for the bands view and the
   breakdown of the bill card.
+- After a failed sync the next attempts come after 10, 20, 40, 80 and 160 minutes, then every 6 hours again; the
+  bills are read also when the consumption fails. The first sync after a restart or a reload that cannot reach the
+  customer area shows what the recorder already has instead of empty sensors (the first import still fails).
+- The next bill comes from the object the portal sends (`emissionePrevista`).
 
 ## [Unreleased]
 
