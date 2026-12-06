@@ -8,6 +8,10 @@ All notable changes to this project are listed here. The format follows
 
 Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
+- Bill PDFs on the NAS archive use the name shared with the other utilities:
+  `ANNO/AAAA-MM-GG-bolletta-luce-eni-plenitude-<mese1>-<mese2>-<anno>-<numero>.pdf`. The bimester is the two
+  months before the issue month. PDFs archived as `fattura-<numero>.pdf`, or mapped by the archive index, are
+  still found and never downloaded again. The local copy in `.storage` keeps the old name.
 - Bills of the account for electricity entries: last bill (amount, with the last 12 bills as attribute), issue
   and due date, status, amount to pay, overdue amount, unpaid bills, next bill. Read from
   `serviceDAp/c360/api/conti/{account}/bollette` at every update; a failure keeps the last list and never stops

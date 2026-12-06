@@ -43,6 +43,7 @@ ROME = ZoneInfo("Europe/Rome")
 FIREFOX_VERSION = 160
 FIREFOX_VERSION_DATE = date(2026, 11, 22)
 FIREFOX_DAYS_PER_VERSION = 30
+MAX_BILL_PDF_BYTES = 16 * 1024 * 1024
 SAME_ORIGIN = "same-origin"  # Sec-Fetch-Site of the portal services, called by the page on eniplenitude.com
 SAME_SITE = "same-site"  # Sec-Fetch-Site of Gigya, on login.eniplenitude.com
 PORTAL_SESSION_COOKIES = ("GYSESSION", "G-GENUI")
@@ -414,7 +415,13 @@ class PlenitudeClient:
         return result
 
     async def _service(
-        self, method: str, path: str, *, params: dict[str, str] | None = None, body: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, str] | None = None,
+        body: dict[str, Any] | None = None,
+        pdf: bool = False,
     ) -> Any:
         query = {**(params or {}), "logHash": self._log_hash(), "channel": "PORTAL"}
         headers = self._headers(SAME_ORIGIN, method)
@@ -422,8 +429,10 @@ class PlenitudeClient:
             method, f"{SERVICE_BASE}{path}", params=query, json=body, headers=headers, allow_redirects=False
         ) as resp:
             self._fix_cookie_paths()
-            failed = resp.status >= 300 or (resp.status != 204 and "json" not in resp.headers.get("Content-Type", ""))
-            debug = failed and _LOGGER.isEnabledFor(logging.DEBUG)
+            failed = resp.status >= 300 or (
+                not pdf and resp.status != 204 and "json" not in resp.headers.get("Content-Type", "")
+            )
+            debug = not pdf and failed and _LOGGER.isEnabledFor(logging.DEBUG)
             _trace(resp, await resp.text(errors="replace") if debug else None)
             # 406 is what the portal answers after about an hour of inactivity (measured 2026-11-22).
             if resp.status in (301, 302, 303, 307, 308, 401, 403, 406):
@@ -435,6 +444,17 @@ class PlenitudeClient:
             if resp.status >= 400:
                 # Not raise_for_status(): its message would contain the full URL with the codes.
                 raise PlenitudeError(f"{safe_path(path)}: HTTP {resp.status}")
+            if pdf:
+                if resp.content_type == "text/html":
+                    raise PlenitudeSessionExpired("The invoice download returned a portal page")
+                data = bytearray()
+                async for chunk in resp.content.iter_chunked(64 * 1024):
+                    data.extend(chunk)
+                    if len(data) > MAX_BILL_PDF_BYTES:
+                        raise PlenitudeError("Invoice PDF exceeds the maximum size")
+                if not data.startswith(b"%PDF-") or b"%%EOF" not in data[-2048:]:
+                    raise PlenitudeError("Portal did not return a complete invoice PDF")
+                return bytes(data)
             if "json" not in resp.headers.get("Content-Type", ""):
                 raise PlenitudeSessionExpired(
                     f"{safe_path(path)}: answer is {resp.headers.get('Content-Type')}, not JSON"
@@ -762,6 +782,18 @@ class PlenitudeClient:
         """Monthly consumption per time band F1/F2/F3 (kWh, billing data), raw as returned."""
         data = await self._service("GET", "/api/consumptionData", params={"codiceContoCliente": account.account_code})
         return (data or {}).get("supplies", [])
+
+    async def get_bill_pdf(self, account: Account, number: str) -> bytes:
+        """Read the same document the customer area downloads by invoice number."""
+        data = await self._service(
+            "GET",
+            f"/c360/api/conti/{account.account_code}/download-doc-pdf",
+            params={"numeroFattura": number},
+            pdf=True,
+        )
+        if data is None:
+            raise PlenitudeError("Invoice PDF is not available")
+        return data
 
     async def get_bills(self, account: Account) -> Bills:
         """Bills of the account. ``{conto}`` is the account code; the client code is tried if it is refused."""

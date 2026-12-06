@@ -1,0 +1,10 @@
+download_invoices:
+  name: Archive missing invoice PDFs
+  description: Saves the invoices that have a PDF and skips valid copies already archived.
+  fields:
+    entry_id:
+      name: Plenitude supply
+      description: Home Assistant configuration entry ID of the Plenitude electricity supply.
+      required: true
+      selector:
+        text:

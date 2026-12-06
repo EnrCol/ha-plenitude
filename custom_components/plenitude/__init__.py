@@ -22,6 +22,7 @@ from .api import PlenitudeError, safe_error
 from .const import CARDS_FILE, CARDS_URL, COMMODITY_GAS, DOMAIN
 from .coordinator import PlenitudeConfigEntry, PlenitudeCoordinator, async_close_login, commodity, cost_items
 from .gas import GasCoordinator
+from .invoice_view import async_register_invoices
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +34,8 @@ FRONTEND_DIR = Path(__file__).parent / "frontend"
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Once per start: the websocket command and the cards for the frontend."""
     websocket.async_register(hass)
+    if hass.http is not None:
+        async_register_invoices(hass)
     await _async_register_cards(hass)
     return True
 
