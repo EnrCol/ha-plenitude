@@ -16,13 +16,14 @@ from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, cal
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.service import async_register_admin_service
 
-from .api import PlenitudeError
+from .api import Bill, PlenitudeError
 from .const import COMMODITY_POWER, DOMAIN
 from .coordinator import PlenitudeCoordinator
 from .invoice_archive import InvoiceArchive, InvoiceArchiveUnavailable, load_invoice_archive
 
 _NUMBER = re.compile(r"[0-9]{1,32}")
 _ENTRY = re.compile(r"[A-Za-z0-9_]{1,64}")
+_MONTHS = ("gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic")
 _DOWNLOAD_FAILED = (PlenitudeError, HomeAssistantError, aiohttp.ClientError, OSError, InvoiceArchiveUnavailable)
 
 
@@ -38,11 +39,36 @@ def _coordinator(hass: HomeAssistant, entry_id: str) -> PlenitudeCoordinator | N
     return coordinator
 
 
-def _numbers(coordinator: PlenitudeCoordinator) -> set[str]:
+def _bills(coordinator: PlenitudeCoordinator) -> dict[str, Bill]:
+    """Bills with a PDF, by number."""
     bills = coordinator.bills
     if bills is None:
-        return set()
-    return {bill.number for bill in bills.items if bill.number and bill.pdf_id and _NUMBER.fullmatch(bill.number)}
+        return {}
+    return {
+        bill.number: bill
+        for bill in bills.items
+        if bill.number and bill.pdf_id and _NUMBER.fullmatch(bill.number)
+    }
+
+
+def _numbers(coordinator: PlenitudeCoordinator) -> set[str]:
+    return set(_bills(coordinator))
+
+
+def nas_name(bill: Bill) -> str:
+    """NAS name shared with the other utilities, with the billed bimester.
+
+    ANNO/AAAA-MM-GG-bolletta-luce-eni-plenitude-<mese1>-<mese2>-<anno>-<numero>.pdf. The portal
+    gives no period: a bill covers the two months before the month it is issued in.
+    Without an issue date the legacy name fattura-<numero>.pdf is kept.
+    """
+    issued = bill.issued
+    if issued is None or not 2000 <= issued.year <= 2100:
+        return f"fattura-{bill.number}.pdf"
+    index = issued.year * 12 + issued.month - 1
+    first, second = index - 2, index - 1
+    period = f"{_MONTHS[first % 12]}-{_MONTHS[second % 12]}-{second // 12}"
+    return f"{issued.year}/{issued.isoformat()}-bolletta-luce-eni-plenitude-{period}-{bill.number}.pdf"
 
 
 def _archive_path(hass: HomeAssistant, entry_id: str, number: str) -> Path:
@@ -54,10 +80,21 @@ async def _nas(hass: HomeAssistant) -> InvoiceArchive | None:
     return await hass.async_add_executor_job(load_invoice_archive, config, DOMAIN)
 
 
-async def _target(hass: HomeAssistant, location: InvoiceArchive | None, entry_id: str, number: str) -> Path:
+async def _target(hass: HomeAssistant, location: InvoiceArchive | None, entry_id: str, bill: Bill) -> Path:
+    number = bill.number or ""
     if location is None:
         return _archive_path(hass, entry_id, number)
-    return await hass.async_add_executor_job(location.filename, f"fattura-{number}.pdf")
+    name, legacy = nas_name(bill), f"fattura-{number}.pdf"
+
+    def _resolve() -> Path:
+        # A PDF archived under the legacy name (or mapped by the index) is never downloaded twice.
+        current = location.filename(name)
+        if name == legacy or _archived(current):
+            return current
+        old = location.filename(legacy)
+        return old if _archived(old) else current
+
+    return await hass.async_add_executor_job(_resolve)
 
 
 def _archived(path: Path) -> bool:
@@ -93,7 +130,8 @@ class InvoicePDFView(HomeAssistantView):
         if not request[KEY_HASS_USER].is_admin:
             raise web.HTTPForbidden
         coordinator = _coordinator(self.hass, entry_id)
-        if coordinator is None or number not in _numbers(coordinator):
+        bill = _bills(coordinator).get(number) if coordinator is not None else None
+        if bill is None:
             raise web.HTTPNotFound
         disposition = "attachment" if request.query.get("download") == "1" else "inline"
         headers = {
@@ -104,7 +142,7 @@ class InvoicePDFView(HomeAssistantView):
         }
         try:
             location = await _nas(self.hass)
-            path = await _target(self.hass, location, entry_id, number)
+            path = await _target(self.hass, location, entry_id, bill)
             if await self.hass.async_add_executor_job(_archived, path):
                 return web.FileResponse(path, headers=headers)
             pdf = await coordinator.async_download_bill(number)
@@ -132,9 +170,9 @@ def async_register_invoices(hass: HomeAssistant) -> None:
             raise HomeAssistantError(str(err)) from None
         counts = {"saved": 0, "present": 0, "failed": 0}
         async with lock:
-            for number in sorted(_numbers(coordinator)):
+            for number, bill in sorted(_bills(coordinator).items()):
                 try:
-                    path = await _target(hass, location, entry_id, number)
+                    path = await _target(hass, location, entry_id, bill)
                     if await hass.async_add_executor_job(_archived, path):
                         counts["present"] += 1
                         continue
