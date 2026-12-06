@@ -596,6 +596,14 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         stored.bills = self.bills
         return stored
 
+    async def async_download_bill(self, number: str) -> bytes:
+        """Download using the coordinator session without racing a token renewal."""
+        async with self._lock:
+            account = self._account
+            if account is None:
+                raise PlenitudeError("The billing account is not available")
+            return await self._call(lambda: self.client.get_bill_pdf(account, number))
+
     async def _update_bills(self) -> None:
         """Read the bills of the account. A failure keeps the last list and never stops the consumption."""
         account = self._account

@@ -32,6 +32,16 @@ const CARD_VERSION = "0.6.0";
 
 const STRINGS = {
   it: {
+    invoices_card: "Fatture emesse",
+    invoices_card_desc: "Storico delle fatture emesse con download PDF.",
+    open_invoice: "Apri PDF",
+    invoice_due: "Scade il {due}",
+    download_invoice: "Scarica PDF",
+    archive_invoices: "Archivia PDF mancanti",
+    no_invoices: "Storico delle fatture non disponibile.",
+    invoice_loading: "Richiesta a Plenitude in corso…",
+    invoice_error: "PDF non disponibile. Riprova tra poco.",
+    archive_counts: "Salvati: {saved} · già presenti: {present} · errori: {failed}",
     consumption_card: "Plenitude: consumi",
     consumption_card_desc: "Grafico dei consumi di luce con periodo a scelta, per fascia o per categoria.",
     billing_card: "Plenitude: bolletta in corso",
@@ -89,6 +99,16 @@ const STRINGS = {
     energy_cost: "Energia",
     with_fixed: "di cui costi fissi {x}",
     cost_breakdown: "Composizione del costo",
+    billing_coverage: "Consumi acquisiti: {x} giorni su {n}",
+    billing_missing: "Giorni senza dati: {days}",
+    billing_missing_cost: "Costo storico incompleto per {n} giorni",
+    billed_amount: "Importo fatturato",
+    billing_estimate: "Costo stimato",
+    billing_dispatch_estimate: "Dispacciamento stimato per {months}",
+    kind_billing_period: "nel periodo",
+    billing_distributor_days: "E-distribuzione: {n} giorni recuperati",
+    billing_local_days: "Contatore locale: {n} giorni provvisori",
+    billing_supplement_unavailable: "Dati delle fonti di riserva non disponibili",
     kind_monthly: "mensile",
     kind_bimonthly: "bimestrale",
     kind_yearly: "annuale",
@@ -106,6 +126,16 @@ const STRINGS = {
     cat_altro: "Altro",
   },
   en: {
+    invoices_card: "Issued invoices",
+    invoices_card_desc: "Issued invoices and PDF downloads.",
+    open_invoice: "Open PDF",
+    invoice_due: "Due {due}",
+    download_invoice: "Download PDF",
+    archive_invoices: "Archive missing PDFs",
+    no_invoices: "Invoice history is unavailable.",
+    invoice_loading: "Contacting Plenitude…",
+    invoice_error: "PDF unavailable. Try again shortly.",
+    archive_counts: "Saved: {saved} · already present: {present} · failed: {failed}",
     consumption_card: "Plenitude: consumption",
     consumption_card_desc: "Electricity consumption chart with a chosen period, by band or by category.",
     billing_card: "Plenitude: current bill",
@@ -163,6 +193,16 @@ const STRINGS = {
     energy_cost: "Energy",
     with_fixed: "of which fixed costs {x}",
     cost_breakdown: "Cost breakdown",
+    billing_coverage: "Consumption data: {x} of {n} days",
+    billing_missing: "Days without data: {days}",
+    billing_missing_cost: "Historical cost missing for {n} days",
+    billed_amount: "Invoiced amount",
+    billing_estimate: "Estimated cost",
+    billing_dispatch_estimate: "Estimated dispatching charges for {months}",
+    kind_billing_period: "in this period",
+    billing_distributor_days: "Distributor: {n} recovered days",
+    billing_local_days: "Local meter: {n} provisional days",
+    billing_supplement_unavailable: "Backup consumption data unavailable",
     kind_monthly: "monthly",
     kind_bimonthly: "every two months",
     kind_yearly: "yearly",
@@ -414,7 +454,7 @@ const pickEntry = (info, entryId) =>
 /** Every statistic of a supply: what is read for a period serves all the views and units of the cards. */
 function statisticIds(entry) {
   const s = entry.statistics;
-  return [s.consumo, s.f1, s.f2, s.f3, ...(entry.categories || []).map((c) => c.statistic_id)].filter(Boolean);
+  return [s.consumo, s.f1, s.f2, s.f3, s.costo, ...(entry.categories || []).map((c) => c.statistic_id)].filter(Boolean);
 }
 
 const STORE_PREFIX = "plenitude-cards:";
@@ -471,7 +511,7 @@ const browserStore = {
  */
 function getChanges(hass, entry, range) {
   const version = entry.version ?? "none";
-  const key = `${entry.entry_id}|${version}|${range.stat}|${range.start.getTime()}|${range.end.getTime()}`;
+  const key = `${entry.entry_id}|${version}|cost-stat|${range.stat}|${range.start.getTime()}|${range.end.getTime()}`;
   if (memory.has(key)) return memory.get(key);
   const stored = browserStore.get(key);
   const promise = stored
@@ -502,7 +542,7 @@ async function fetchChanges(hass, ids, range) {
   for (const id of wanted) {
     for (const row of rows[id] || []) {
       const index = range.buckets.findIndex((b) => row.start >= b.start && row.start < b.end);
-      if (index >= 0) result[id][index] = (result[id][index] || 0) + (row.change || 0);
+      if (index >= 0 && Number.isFinite(row.change)) result[id][index] = (result[id][index] ?? 0) + row.change;
     }
   }
   return result;
@@ -538,6 +578,29 @@ function buildSeries(entry, view, unit, lang) {
 
 /** Cost of the consumption in each of ``count`` buckets (``values``, null without data) and in all (``total``). */
 const usageCost = (entry, changes, count) => seriesValues([{ parts: costParts(entry) }], changes, count)[0];
+
+const billingMonth = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+function billingUsage(entry, changes, energy, size, buckets = [], dispatch) {
+  const estimatedDispatch = new Set();
+  const values = (changes[entry.statistics.costo] || Array(size).fill(null)).map((value, index) => {
+    if (!Number.isFinite(value) || !Number.isFinite(energy[index])
+        || !Number.isFinite(dispatch?.included_rate) || !buckets[index]) return value;
+    const day = new Date(buckets[index].start);
+    const rate = dispatch.monthly?.[billingMonth(day)];
+    if (!Number.isFinite(rate)) {
+      if (energy[index] > 0) estimatedDispatch.add(billingMonth(day));
+      return value;
+    }
+    return value + energy[index] * (rate - dispatch.included_rate) * (1 + percentRate(entry));
+  });
+  const measured = energy.filter(Number.isFinite).length;
+  const missingCostDays = energy.filter((kwh, index) => Number.isFinite(kwh) && !Number.isFinite(values[index])).length;
+  const total = measured && !missingCostDays
+    ? sumValues(values.filter((_, index) => Number.isFinite(energy[index])))
+    : null;
+  return { values, total, missingCostDays, estimatedDispatch: [...estimatedDispatch] };
+}
 
 function seriesValues(series, changes, count) {
   return series.map((serie) => {
@@ -1157,7 +1220,110 @@ function billingPeriod(start, months, day, offset = 0) {
   return { start: addMonths(start, k * months, dayOfMonth), end: addMonths(start, (k + 1) * months, dayOfMonth), index: k };
 }
 
+function fillBillingGaps(entry, changes, supplemental, range, config, today, isCurrent) {
+  const size = range.buckets.length;
+  const stats = entry.statistics;
+  const bands = ["f1", "f2", "f3"];
+  const series = Object.fromEntries(
+    [stats.consumo, ...bands.map((band) => stats[band]), stats.costo].filter(Boolean)
+      .map((id) => [id, changes[id]?.slice() ?? Array(size).fill(null)]),
+  );
+  const energy = series[stats.consumo];
+  const cost = series[stats.costo];
+  const distributor = config.distributor;
+  const localStart = config.local_from ? parseDay(config.local_from).getTime() : Infinity;
+  const monthKey = (start) => {
+    const day = new Date(start);
+    return day.getFullYear() * 12 + day.getMonth();
+  };
+  const monthly = new Map();
+  if (cost && entry.price_mode === "single") {
+    range.buckets.forEach(({ start }, i) => {
+      if (!(energy[i] > 0) || !Number.isFinite(cost[i])) return;
+      const key = monthKey(start);
+      const totals = monthly.get(key) || { kwh: 0, eur: 0 };
+      totals.kwh += energy[i];
+      totals.eur += cost[i];
+      monthly.set(key, totals);
+    });
+  }
+
+  let distributorDays = 0;
+  let localDays = 0;
+  let lastSupplemented = 0;
+  range.buckets.forEach(({ start, end }, i) => {
+    if (Number.isFinite(energy[i]) || end > today.getTime()) return;
+    const official = supplemental[distributor?.total]?.[i];
+    const local = supplemental[config.local_import]?.[i];
+    if (Number.isFinite(official)) {
+      energy[i] = official;
+      distributorDays++;
+      for (const band of bands) {
+        const measured = supplemental[distributor[band]]?.[i];
+        if (Number.isFinite(measured)) series[stats[band]][i] = measured;
+      }
+    } else if (isCurrent && start >= localStart && Number.isFinite(local)) {
+      energy[i] = local;
+      localDays++;
+    } else {
+      return;
+    }
+    lastSupplemented = i + 1;
+    if (!cost) return;
+    const totals = monthly.get(monthKey(start));
+    if (energy[i] === 0) cost[i] = 0;
+    else if (totals) cost[i] = energy[i] * totals.eur / totals.kwh;
+    else if (isCurrent && entry.price_mode === "single" && monthKey(start) === monthKey(today.getTime())) {
+      cost[i] = energy[i] * bandHourPrice(entry, "f1");
+    }
+  });
+  return { changes: { ...changes, ...series }, distributorDays, localDays, lastSupplemented };
+}
+
+function confirmedPeriod(config, period) {
+  return config.invoice_periods?.find(({ start, end }) =>
+    parseDay(start).getTime() === period.start.getTime() && addDays(parseDay(end), 1).getTime() === period.end.getTime()
+  );
+}
+
+function billingTvCost(config, period) {
+  const tv = config.tv_fee;
+  if (!tv?.cost_name || !Number.isFinite(tv.amount) || !Array.isArray(tv.months)) return null;
+  const confirmed = confirmedPeriod(config, period)?.tv_fee;
+  let amount = 0;
+  if (Number.isFinite(confirmed)) {
+    amount = confirmed;
+  } else {
+    let month = new Date(period.start.getFullYear(), period.start.getMonth(), 1);
+    if (month < period.start) month = addMonths(month, 1);
+    for (; month < period.end; month = addMonths(month, 1)) {
+      if (tv.months.includes(month.getMonth() + 1)) amount += tv.amount;
+    }
+  }
+  return { name: tv.cost_name, amount, kind: "billing_period", exempt: true, yearly: 0 };
+}
+
+function invoicedAmount(config, entry, period, invoiceState) {
+  const attributes = invoiceState?.attributes;
+  if (attributes?.config_entry_id !== entry.entry_id || !Array.isArray(attributes?.bollette)) return null;
+  const number = confirmedPeriod(config, period)?.invoice;
+  if (number === undefined) return null;
+  const bill = attributes.bollette.find(({ numero }) => numero === String(number));
+  return Number.isFinite(bill?.importo) ? bill.importo : null;
+}
+
 class PlenitudeBillingCard extends PlenitudeBase {
+  set hass(hass) {
+    const entity = this._config?.invoice_entity;
+    const previous = this._hass?.states?.[entity];
+    super.hass = hass;
+    if (entity && previous !== hass.states?.[entity] && this._data) this._render();
+  }
+
+  get hass() {
+    return super.hass;
+  }
+
   static getConfigForm() {
     const lang = pageLang();
     return {
@@ -1191,7 +1357,10 @@ class PlenitudeBillingCard extends PlenitudeBase {
 
   setConfig(config) {
     const months = Number(config.months) === 1 ? 1 : 2;
-    this._config = { ...config, months };
+    const invoicePeriods = Array.isArray(config.invoice_periods)
+      ? config.invoice_periods.filter((item) => typeof item?.start === "string" && typeof item?.end === "string")
+      : [];
+    this._config = { ...config, months, invoice_periods: invoicePeriods };
     this._offset = 0;
     this._showTable = false;
     this._load();
@@ -1202,8 +1371,16 @@ class PlenitudeBillingCard extends PlenitudeBase {
     const today = startOfDay(new Date());
     const period = billingPeriod(parseDay(this._config.start_date), this._config.months, today, this._offset);
     const range = { start: period.start, end: period.end, stat: "day", buckets: dayBuckets(period.start, period.end) };
-    const changes = await getChanges(this._hass, entry, range);
-    return { period, range, changes, isCurrent: this._offset === 0 };
+    const isCurrent = this._offset === 0;
+    const { distributor, local_import: localImport } = this._config;
+    const ids = [...Object.values(distributor || {}), isCurrent ? localImport : null]
+      .filter((id) => typeof id === "string" && id);
+    const [changes, supplemental] = await Promise.all([
+      getChanges(this._hass, entry, range),
+      ids.length ? fetchChanges(this._hass, [...new Set(ids)], range).catch(() => null) : {},
+    ]);
+    const filled = fillBillingGaps(entry, changes, supplemental || {}, range, this._config, today, isCurrent);
+    return { period, range, ...filled, isCurrent, supplementalError: supplemental === null };
   }
 
   _render() {
@@ -1228,28 +1405,38 @@ class PlenitudeBillingCard extends PlenitudeBase {
       this._shell([el("h2", { text: title }), el("p", { class: "note", text: tr(lang, "choose_start") })]);
       return;
     }
-    const { period, range, changes, isCurrent } = this._data;
+    const { period, range, changes, isCurrent, distributorDays, localDays, lastSupplemented, supplementalError } = this._data;
     const s = entry.statistics;
     const kwhDaily = changes[s.consumo];
     const sum = sumValues;
     const kwh = sum(kwhDaily);
-    // Cost of the consumption so far (energy + costs per kWh + percentages, from the bands), plus the periodic costs
-    // of the whole period as entered: the bill charges them in full (split evenly among the days for the columns).
-    const usage = s.costo ? usageCost(entry, changes, range.buckets.length) : null;
+    // Use the recorder cost: it includes the prices applied to each historical hour.
+    const usage = s.costo
+      ? billingUsage(entry, changes, kwhDaily, range.buckets.length, range.buckets, this._config.dispatch)
+      : null;
     const usageEur = usage ? usage.total : null;
-    const fixedPeriod = billingFixed(entry, period, this._config.months);
+    const tv = billingTvCost(this._config, period);
+    const costs = tv ? [...(entry.costs || []).filter((item) => item.name !== tv.name), tv] : entry.costs;
+    const pricedEntry = tv ? { ...entry, costs } : entry;
+    const fixedOf = (items = periodicCosts(pricedEntry), withPercent = true) => {
+      const fixed = billingFixed(pricedEntry, period, this._config.months, items, withPercent);
+      return fixed + (tv && items.includes(tv) ? tv.amount : 0);
+    };
+    const fixedPeriod = fixedOf();
     const fixedDaily = range.buckets.map(() => (fixedPeriod ? fixedPeriod / range.buckets.length : null));
     const eur = usageEur !== null ? usageEur + fixedPeriod : null;
+    const invoice = invoicedAmount(this._config, entry, period, this._hass?.states?.[this._config.invoice_entity]);
     const costOfDay = (i) => {
-      const energy = usage ? usage.values[i] : null;
-      return energy === null && fixedDaily[i] === null ? null : (energy || 0) + (fixedDaily[i] || 0);
+      const energy = usage?.values[i];
+      return Number.isFinite(energy) ? energy + (fixedDaily[i] || 0) : null;
     };
     const periodDays = range.buckets.length;
     const dataDays = kwhDaily.filter((v) => v !== null).length;
     const lastDay = entry.last_day ? parseDay(entry.last_day) : null;
-    const last = new Date(period.end.getTime() - 86400000);
+    const last = addDays(period.end, -1);
     const future = startOfDay(new Date()) < period.start;
-    const reached = lastDay ? Math.min(Math.max(daysBetween(period.start, lastDay) + 1, 0), periodDays) : 0;
+    const plenitudeDays = lastDay ? Math.min(Math.max(daysBetween(period.start, lastDay) + 1, 0), periodDays) : 0;
+    const reached = Math.max(plenitudeDays, lastSupplemented || 0);
 
     const nav = el("div", { class: "nav" }, [
       el("button", { title: tr(lang, "previous"), "aria-label": tr(lang, "previous"), onclick: () => { this._offset -= 1; this._load(); }, text: "‹" }),
@@ -1258,10 +1445,10 @@ class PlenitudeBillingCard extends PlenitudeBase {
 
     const tiles = el("div", { class: "tiles" }, [
       el("div", { class: "tile" }, [el("div", { class: "label", text: `${tr(lang, "consumption")}${isCurrent ? ` ${tr(lang, "so_far")}` : ""}` }), el("div", { class: "value", text: dataDays ? f.kwh(kwh) : "–" })]),
-      eur !== null
+      invoice !== null || eur !== null
         ? el("div", { class: "tile" }, [
-            el("div", { class: "label", text: `${tr(lang, "cost")}${isCurrent ? ` ${tr(lang, "so_far")}` : ""}` }),
-            el("div", { class: "value", text: dataDays ? f.eur(eur) : "–" }),
+            el("div", { class: "label", text: invoice === null ? tr(lang, "billing_estimate") : tr(lang, "billed_amount") }),
+            el("div", { class: "value", text: f.eur(invoice ?? eur) }),
           ])
         : null,
     ]);
@@ -1271,15 +1458,41 @@ class PlenitudeBillingCard extends PlenitudeBase {
       el("div", { class: "sub", text: `${f.dayMonth(period.start)} – ${f.dayMonthYear(last)}${future ? ` (${tr(lang, "future")})` : ""}` }),
       tiles,
     ];
-    if (eur === null) children.push(el("p", { class: "note", text: tr(lang, "no_price") }));
+    if (invoice !== null && eur !== null) {
+      children.push(el("p", { class: "note", text: `${tr(lang, "billing_estimate")} · ${f.eur(eur)}` }));
+    }
+    if (!s.costo && invoice === null) children.push(el("p", { class: "note", text: tr(lang, "no_price") }));
+    if (usage?.estimatedDispatch.length) {
+      children.push(el("p", { class: "note", text: tr(lang, "billing_dispatch_estimate", { months: usage.estimatedDispatch.join(", ") }) }));
+    }
+    if (usage?.missingCostDays) {
+      children.push(el("p", { class: "note", text: tr(lang, "billing_missing_cost", { n: usage.missingCostDays }) }));
+    }
+    const expectedDays = isCurrent ? reached : periodDays;
+    if (expectedDays) {
+      const missing = range.buckets.slice(0, expectedDays).filter((_, i) => kwhDaily[i] === null);
+      children.push(el("p", { class: "note", text: tr(lang, "billing_coverage", { x: expectedDays - missing.length, n: expectedDays }) }));
+      if (missing.length && missing.length < expectedDays) {
+        const dates = missing.map(({ start }) => f.dayMonth(new Date(start)));
+        children.push(el("p", { class: "note", text: tr(lang, "billing_missing", { days: dates.join(", ") }) }));
+      }
+    }
 
-    // Progress through the period, by the last day with data.
-    if (isCurrent && lastDay) {
-      children.push(el("div", { class: "note", text: `${tr(lang, "data_until")} ${f.dayMonthYear(lastDay)} · ${tr(lang, "day_of", { x: reached, n: periodDays })}` }));
+    if (supplementalError) children.push(el("p", { class: "note", text: tr(lang, "billing_supplement_unavailable") }));
+    if (distributorDays) {
+      children.push(el("p", { class: "note", text: tr(lang, "billing_distributor_days", { n: distributorDays }) }));
+    }
+    if (localDays) {
+      children.push(el("p", { class: "note", text: tr(lang, "billing_local_days", { n: localDays }) }));
+    }
+
+    if (isCurrent && reached) {
+      const coveredThrough = new Date(range.buckets[reached - 1].start);
+      children.push(el("div", { class: "note", text: `${tr(lang, "data_until")} ${f.dayMonthYear(coveredThrough)} · ${tr(lang, "day_of", { x: reached, n: periodDays })}` }));
       const meter = el("div", { class: "meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": periodDays, "aria-valuenow": reached });
       meter.append(el("div", { style: `width:${(100 * reached) / periodDays}%` }));
       children.push(meter);
-      if (dataDays >= 3 && reached < periodDays) {
+      if (dataDays >= 3 && dataDays < periodDays) {
         const projectedKwh = (kwh / dataDays) * periodDays;
         const projectedEur = usageEur !== null ? (usageEur / dataDays) * periodDays + fixedPeriod : null;
         children.push(
@@ -1292,10 +1505,9 @@ class PlenitudeBillingCard extends PlenitudeBase {
       }
     }
 
-    // Bands: one whole split into parts (thin segmented bar) plus a legend with kWh and EUR.
+    // The recorder stores the historical cost across all bands.
     const bands = buildSeries(entry, "bands", "kwh", lang);
     const bandValues = seriesValues(bands, changes, periodDays);
-    const bandCosts = entry.prices ? seriesValues(buildSeries(entry, "bands", "eur", lang), changes, periodDays) : null;
     if (kwh > 0) {
       const bar = el("div", { class: "segbar", role: "img", "aria-label": bandValues.map((b) => `${b.name} ${Math.round((100 * b.total) / kwh)}%`).join(", ") });
       for (const b of bandValues) if (b.total > 0) bar.append(el("div", { style: `flex:${b.total};background:${this._colors[b.color]}` }));
@@ -1304,26 +1516,25 @@ class PlenitudeBillingCard extends PlenitudeBase {
         el(
           "div",
           { class: "legend" },
-          bandValues.map((b, i) =>
+          bandValues.map((b) =>
             el("span", {}, [
               el("span", { class: "key", style: `background:${this._colors[b.color]}` }),
               `${b.name} ${Math.round((100 * b.total) / kwh)}%`,
-              el("b", { text: f.kwh(b.total) + (bandCosts ? ` · ${f.eur(bandCosts[i].total)}` : "") }),
+              el("b", { text: f.kwh(b.total) }),
             ]),
           ),
         ),
       );
     }
     // Cost breakdown, item by item, when there are costs besides the energy.
-    if (eur !== null && dataDays && (entry.costs || []).length) {
+    if (eur !== null && dataDays && (pricedEntry.costs || []).length) {
       const kind = (c) => {
         if (c.kind === "percent") return f.percent(Number(c.amount));
         let text = tr(lang, `kind_${c.kind}`) + (c.kind === "per_kw_monthly" && c.power ? `, ${f.number(c.power)} kW` : "");
         if (c.exempt && percentCosts(entry).length) text += `, ${tr(lang, "exempt")}`;
         return text;
       };
-      const fixedOf = (items, withPercent) => billingFixed(entry, period, this._config.months, items, withPercent);
-      const rows = costBreakdown(entry, usageEur, kwh, fixedOf).map((r) =>
+      const rows = costBreakdown(pricedEntry, usageEur, kwh, fixedOf).map((r) =>
         r.cost ? [r.cost.name, kind(r.cost), r.value] : [tr(lang, "energy_cost"), null, r.value],
       );
       const line = ([name, kindText, value]) =>
@@ -1401,6 +1612,134 @@ class PlenitudeBillingCard extends PlenitudeBase {
   }
 }
 
+class PlenitudeInvoiceCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+  }
+
+  setConfig(config) {
+    if (!config.entity) throw new Error("Missing Plenitude invoice sensor");
+    this._config = config;
+    this._render();
+  }
+
+  set hass(hass) {
+    const sensor = hass.states[this._config?.entity];
+    const lang = hass.locale?.language?.startsWith("it") ? "it" : "en";
+    const changed = sensor !== this._sensor || lang !== this._lang || hass.user?.is_admin !== this._admin;
+    this._hass = hass;
+    this._sensor = sensor;
+    this._lang = lang;
+    this._admin = hass.user?.is_admin;
+    if (changed) this._render();
+  }
+
+  getCardSize() {
+    return 6;
+  }
+
+  async _pdf(entry, number, download) {
+    const viewer = download ? null : window.open("about:blank", "_blank");
+    if (viewer) viewer.opener = null;
+    await this._run(async () => {
+      try {
+        const path = "/api/plenitude/invoice/" + encodeURIComponent(entry) + "/" + encodeURIComponent(number);
+        const response = await this._hass.fetchWithAuth(path + (download ? "?download=1" : ""), { cache: "no-store" });
+        const type = response.headers.get("content-type")?.split(";", 1)[0].trim();
+        if (!response.ok || type !== "application/pdf") throw new Error("Invalid PDF response");
+        const url = URL.createObjectURL(await response.blob());
+        if (viewer) {
+          viewer.location.replace(url);
+        } else {
+          const link = el("a", { href: url, download: "fattura-" + number + ".pdf" });
+          this.shadowRoot.append(link);
+          link.click();
+          link.remove();
+        }
+        setTimeout(() => URL.revokeObjectURL(url), 120_000);
+      } catch (error) {
+        viewer?.close();
+        throw error;
+      }
+    });
+  }
+
+  async _archive(entry) {
+    await this._run(async () => {
+      const { response } = await this._hass.callWS({
+        type: "call_service",
+        domain: "plenitude",
+        service: "download_invoices",
+        service_data: { entry_id: entry },
+        return_response: true,
+      });
+      return tr(this._lang, "archive_counts", {
+        saved: response.saved, present: response.present, failed: response.failed,
+      });
+    });
+  }
+
+  async _run(task) {
+    this._busy = true;
+    this._status = "";
+    this._render();
+    try {
+      this._status = await task();
+    } catch {
+      this._status = tr(this._lang, "invoice_error");
+    } finally {
+      this._busy = false;
+      this._render();
+    }
+  }
+
+  _render() {
+    if (!this._config || !this._hass) return;
+    const lang = this._lang;
+    const f = fmt(lang);
+    const attrs = this._sensor?.attributes;
+    const entry = this._admin && attrs?.config_entry_id;
+    const bills = attrs?.bollette ?? [];
+    const rows = bills.map((bill) => {
+      const available = entry && bill.pdf_disponibile && /^[0-9]{1,32}$/.test(bill.numero);
+      const buttons = available ? [
+        el("button", { text: tr(lang, "open_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, false) }),
+        el("button", { text: tr(lang, "download_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, true) }),
+      ] : [];
+      const date = bill.emissione ? f.dayMonthYear(parseDay(bill.emissione)) : "–";
+      const amount = typeof bill.importo === "number" ? f.eur(bill.importo) : "–";
+      const due = bill.scadenza ? f.dayMonthYear(parseDay(bill.scadenza)) : "–";
+      const detail = (bill.stato || "–") + " · " + tr(lang, "invoice_due", { due });
+      return el("li", {}, [
+        el("div", {}, [el("b", { text: date + " · " + amount }), el("div", { class: "note", text: detail })]),
+        el("div", { class: "actions" }, buttons),
+      ]);
+    });
+    const children = [
+      el("h2", { text: this._config.title || tr(lang, "invoices_card") }),
+      entry && bills.some((bill) => bill.pdf_disponibile) ? el("button", {
+        text: tr(lang, "archive_invoices"), disabled: this._busy, onclick: () => this._archive(entry),
+      }) : null,
+      rows.length ? el("ul", {}, rows) : el("p", { class: "note", text: tr(lang, "no_invoices") }),
+      el("p", { role: "status", class: "note", text: this._busy ? tr(lang, "invoice_loading") : this._status || "" }),
+    ];
+    this.shadowRoot.replaceChildren(el("style", { text: STYLE + INVOICE_STYLE }), el("ha-card", {}, [
+      el("div", { class: "invoice-content" }, children),
+    ]));
+  }
+}
+
+const INVOICE_STYLE = `
+  .invoice-content { padding: 16px; }
+  .invoice-content h2 { margin: 0 0 12px; }
+  .invoice-content ul { padding: 0; list-style: none; }
+  .invoice-content li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--divider-color); }
+  .invoice-content .actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .invoice-content .note { margin: 4px 0 0; }
+`;
+
 // The cards are defined in the registry that the frontend uses. Up to Home Assistant 2026.10 the page starts this
 // file and the frontend at the same time, and the first thing the frontend loads is a polyfill (scoped custom
 // element registry) that replaces window.customElements with a new, empty registry. A card defined before the
@@ -1412,6 +1751,7 @@ function defineCards() {
   for (const [type, cardClass] of [
     ["plenitude-consumption-card", PlenitudeConsumptionCard],
     ["plenitude-billing-card", PlenitudeBillingCard],
+    ["plenitude-invoice-card", PlenitudeInvoiceCard],
   ]) {
     if (!customElements.get(type)) {
       customElements.define(type, cardClass);
@@ -1432,6 +1772,7 @@ window.customCards = window.customCards || [];
 for (const [type, name, description] of [
   ["plenitude-consumption-card", "consumption_card", "consumption_card_desc"],
   ["plenitude-billing-card", "billing_card", "billing_card_desc"],
+  ["plenitude-invoice-card", "invoices_card", "invoices_card_desc"],
 ]) {
   if (!window.customCards.some((card) => card.type === type)) {
     window.customCards.push({

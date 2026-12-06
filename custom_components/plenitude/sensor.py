@@ -122,6 +122,7 @@ def _latest_attributes(data: PlenitudeData) -> dict[str, Any]:
         "bollette": [
             {
                 "numero": item.number,
+                "pdf_disponibile": bool(item.pdf_id and item.number),
                 "emissione": item.issued.isoformat() if item.issued else None,
                 "scadenza": item.due.isoformat() if item.due else None,
                 "importo": item.amount,
@@ -265,4 +266,7 @@ class PlenitudeBillSensor(PlenitudeSensor):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         if self.coordinator.data is None or self.entity_description.attributes is None:
             return None
-        return self.entity_description.attributes(self.coordinator.data) or None
+        attributes = self.entity_description.attributes(self.coordinator.data)
+        if "bollette" in attributes:
+            attributes["config_entry_id"] = self.coordinator.config_entry.entry_id
+        return attributes or None
