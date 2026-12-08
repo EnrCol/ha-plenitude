@@ -15,7 +15,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
-from custom_components.plenitude.api import CATEGORIES, ROME, PlenitudeAuthError, PlenitudeSessionExpired
+from custom_components.plenitude.api import CATEGORIES, ROME, Account, PlenitudeAuthError, PlenitudeSessionExpired
 from custom_components.plenitude.bands import BANDS, PRICE_MODE, band, price_of
 from custom_components.plenitude.const import (
     CONF_SUPPLY,
@@ -521,7 +521,22 @@ async def test_removal_closes_the_login(hass: HomeAssistant, fake_client: FakePo
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert fake_client.logouts == logouts + 1
+    assert fake_client.logout_accounts[-1] is None  # no stored supply: the Gigya login only
     assert await session_store(hass, entry.entry_id).async_load() is None
+
+
+async def test_removal_closes_the_portal_session_too(hass: HomeAssistant, fake_client: FakePortal) -> None:
+    """With the stored supply the logout gets the customer code, so the portal session is closed as well."""
+    entry = await setup(hass, {PRICE_MODE: "none"})
+    await session_store(hass, entry.entry_id).async_save(
+        {
+            "session": {"login_token": "fake", "cookies": []},
+            "supply": {"client_code": "C", "account_code": "A", "contract_id": "1", "house_id": "2"},
+        }
+    )
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert fake_client.logout_accounts[-1] == Account(client_code="C", account_code="A")
 
 
 async def test_refused_days_and_months_do_not_block_the_import(

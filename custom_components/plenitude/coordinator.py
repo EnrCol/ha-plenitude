@@ -145,12 +145,20 @@ async def async_close_login(hass: HomeAssistant, entry_id: str) -> None:
     store = session_store(hass, entry_id)
     state = await store.async_load() or {}
     if (state.get("session") or {}).get("login_token"):
+        # The portal session is closed too, as the web app does: its logout needs the customer code, which is in the
+        # stored supply. Without it (an entry that never found its supply) only the Gigya login is closed.
+        supply = state.get("supply") or {}
+        account = (
+            Account(client_code=supply["client_code"], account_code=supply["account_code"])
+            if supply.get("client_code") and supply.get("account_code")
+            else None
+        )
         session = async_create_clientsession(hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar())
         try:
             client = PlenitudeClient(session)
             client.import_state(state["session"])
             async with asyncio.timeout(30):
-                await client.logout()
+                await client.logout(account)
         except (TimeoutError, aiohttp.ClientError, PlenitudeError) as err:
             _LOGGER.debug("Logout of the removed entry failed: %s", safe_error(err))
         finally:

@@ -51,6 +51,8 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 - Requests to Gigya and to the customer area had no timeout: aiohttp waits up to 5 minutes and Home Assistant's
   sessions set none, so a request left hanging held the update, or the configuration, for that long. Every request
   now gives up after 60 seconds (15 to connect) and the update is retried later.
+- Removing an entry closed only its Gigya login: the session of the customer area stayed open on the portal until it
+  expired. The removal now also logs out of the customer area, with the account of the saved supply.
 
 ## [0.6.0] - 2026-11-26
 
