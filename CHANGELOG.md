@@ -30,6 +30,11 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-09
+
+- Personal fork: invoice history grouped by issue year, annual totals, local PDF.js viewer and supply-scoped PDF/archive permissions.
+- Optional archive shortcut and NAS filename compatibility. Consumption and prediction logic unchanged.
+
 ### Fixed
 - Gas: a value of the current month (a self-reading, for example) was spread over all the days of the month, future
   days included. The current month is now spread only once it is over; until then only its real days before today
