@@ -9,15 +9,17 @@ from pathlib import Path
 import aiohttp
 import voluptuous as vol
 from aiohttp import web
+from homeassistant.auth.models import User
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.const import KEY_HASS_USER
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.service import async_register_admin_service
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import entity_registry as er
 
 from .api import Bill, PlenitudeError
-from .const import COMMODITY_POWER, DOMAIN
+from .const import COMMODITY_POWER, CONF_SUPPLY, DOMAIN
 from .coordinator import PlenitudeCoordinator
 from .invoice_archive import InvoiceArchive, InvoiceArchiveUnavailable, load_invoice_archive
 
@@ -37,6 +39,28 @@ def _coordinator(hass: HomeAssistant, entry_id: str) -> PlenitudeCoordinator | N
     if coordinator.commodity != COMMODITY_POWER:
         return None
     return coordinator
+
+
+def _can_read_invoices(hass: HomeAssistant, user: User | None, coordinator: PlenitudeCoordinator) -> bool:
+    """Use the HA read permission for the invoice sensor of this exact supply."""
+    if user is None or not user.is_active:
+        return False
+    if user.is_admin:
+        return True
+    entry = coordinator.config_entry
+    supply = entry.data.get(CONF_SUPPLY)
+    if not supply:
+        return False
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{supply}_ultima_bolletta")
+    if entity_id is None:
+        return False
+    registered = registry.async_get(entity_id)
+    return bool(
+        registered
+        and registered.config_entry_id == entry.entry_id
+        and user.permissions.check_entity(entity_id, POLICY_READ)
+    )
 
 
 def _bills(coordinator: PlenitudeCoordinator) -> dict[str, Bill]:
@@ -127,10 +151,12 @@ class InvoicePDFView(HomeAssistantView):
         self.hass = hass
 
     async def get(self, request: web.Request, entry_id: str, number: str) -> web.StreamResponse:
-        if not request[KEY_HASS_USER].is_admin:
-            raise web.HTTPForbidden
         coordinator = _coordinator(self.hass, entry_id)
-        bill = _bills(coordinator).get(number) if coordinator is not None else None
+        if coordinator is None:
+            raise web.HTTPNotFound
+        if not _can_read_invoices(self.hass, request[KEY_HASS_USER], coordinator):
+            raise web.HTTPForbidden
+        bill = _bills(coordinator).get(number)
         if bill is None:
             raise web.HTTPNotFound
         disposition = "attachment" if request.query.get("download") == "1" else "inline"
@@ -153,7 +179,7 @@ class InvoicePDFView(HomeAssistantView):
 
 @callback
 def async_register_invoices(hass: HomeAssistant) -> None:
-    """Register the PDF view and the administrator-only bulk download."""
+    """Register authenticated PDF access and permission-checked bulk archive."""
     hass.http.register_view(InvoicePDFView(hass))
     lock = asyncio.Lock()
 
@@ -162,6 +188,10 @@ def async_register_invoices(hass: HomeAssistant) -> None:
         coordinator = _coordinator(hass, entry_id)
         if coordinator is None:
             raise HomeAssistantError("Fornitura Plenitude non disponibile")
+        if call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if not _can_read_invoices(hass, user, coordinator):
+                raise Unauthorized(context=call.context)
         if coordinator.bills is None:
             raise HomeAssistantError("Elenco fatture Plenitude non disponibile")
         try:
@@ -184,8 +214,7 @@ def async_register_invoices(hass: HomeAssistant) -> None:
                     counts["saved"] += 1
         return counts
 
-    async_register_admin_service(
-        hass,
+    hass.services.async_register(
         DOMAIN,
         "download_invoices",
         download_missing,
