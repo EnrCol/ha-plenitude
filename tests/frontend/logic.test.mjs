@@ -202,10 +202,10 @@ test("bands in euro: the price of an hour from the integration, with the percent
   assert.ok(close(computed[0].values[0], (0.2 + 0.05) * 1.1 - 0.01));
 });
 
-test("the cost of the consumption comes from the bands, not from the cost statistic", () => {
-  // The cost statistic is empty while the integration rewrites it (new prices or costs): the cards do not read it.
+test("the consumption chart keeps the estimated prices by band", () => {
+  // The billing card reads recorded costs, while the consumption chart still estimates by band.
   const entry = { ...WITH_VAT, price_mode: "three", hour_prices: { f1: 0.5, f2: 0.4, f3: 0.3 } };
-  assert.ok(!statisticIds(entry).includes("e"));
+  assert.ok(statisticIds(entry).includes("e"));
   const [cost] = seriesValues(buildSeries(entry, "total", "eur", "it"), { a: [2, null], b: [1, null], d: [0, null], e: [0, null] }, 2);
   assert.ok(close(cost.values[0], 2 * 0.5 + 1 * 0.4));
   assert.equal(cost.values[1], null); // no data, no cost

@@ -1640,29 +1640,203 @@ class PlenitudeInvoiceCard extends HTMLElement {
   }
 
   async _pdf(entry, number, download) {
-    const viewer = download ? null : window.open("about:blank", "_blank");
-    if (viewer) viewer.opener = null;
     await this._run(async () => {
-      try {
-        const path = "/api/plenitude/invoice/" + encodeURIComponent(entry) + "/" + encodeURIComponent(number);
-        const response = await this._hass.fetchWithAuth(path + (download ? "?download=1" : ""), { cache: "no-store" });
-        const type = response.headers.get("content-type")?.split(";", 1)[0].trim();
-        if (!response.ok || type !== "application/pdf") throw new Error("Invalid PDF response");
-        const url = URL.createObjectURL(await response.blob());
-        if (viewer) {
-          viewer.location.replace(url);
-        } else {
-          const link = el("a", { href: url, download: "fattura-" + number + ".pdf" });
-          this.shadowRoot.append(link);
-          link.click();
-          link.remove();
-        }
-        setTimeout(() => URL.revokeObjectURL(url), 120_000);
-      } catch (error) {
-        viewer?.close();
+      const path = "/api/plenitude/invoice/" + encodeURIComponent(entry) + "/" + encodeURIComponent(number);
+      const response = await this._hass.fetchWithAuth(path + (download ? "?download=1" : ""), { cache: "no-store" });
+      const type = response.headers.get("content-type")?.split(";", 1)[0].trim();
+      if (!response.ok || type !== "application/pdf") throw new Error("Invalid PDF response");
+      const pdf = await response.blob();
+      if (pdf.size < 5 || new TextDecoder("ascii").decode(await pdf.slice(0, 5).arrayBuffer()) !== "%PDF-") {
+        throw new Error("Invalid PDF content");
+      }
+      if (!download) {
+        await this._viewPdfWithPdfJs(pdf, number);
+        return;
+      }
+      const url = URL.createObjectURL(pdf);
+      const link = el("a", { href: url, download: "fattura-" + number + ".pdf" });
+      this.shadowRoot.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    });
+  }
+
+  async _loadPdfJs() {
+    if (!PlenitudeInvoiceCard._pdfJsPromise) {
+      PlenitudeInvoiceCard._pdfJsPromise = import("/plenitude_static/pdfjs/pdf.min.mjs?v=4.10.38").then((pdfjs) => {
+        pdfjs.GlobalWorkerOptions.workerSrc = "/plenitude_static/pdfjs/pdf.worker.min.mjs?v=4.10.38";
+        return pdfjs;
+      }).catch((error) => {
+        PlenitudeInvoiceCard._pdfJsPromise = null;
         throw error;
+      });
+    }
+    return PlenitudeInvoiceCard._pdfJsPromise;
+  }
+
+  async _viewPdfWithPdfJs(pdfBlob, invoiceNumber) {
+    // Native dialog stays in the same Android WebView; no external browser,
+    // no blob: navigation and no publicly accessible file URL.
+    if (this._pdfViewerDialog && this._pdfViewerDialog.open) {
+      this._pdfViewerDialog.close();
+    }
+    const it = this._lang === "it";
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = [
+      "dialog{box-sizing:border-box;width:min(96vw,950px);height:min(94dvh,1050px);",
+      "max-width:96vw;max-height:94vh;padding:0;border:1px solid var(--divider-color);",
+      "border-radius:12px;background:var(--card-background-color,#fff);",
+      "color:var(--primary-text-color,#222);box-shadow:0 12px 42px #0005}",
+      "dialog::backdrop{background:#0009}",
+      ".panel{height:100%;display:flex;flex-direction:column;min-height:0}",
+      ".top{display:flex;align-items:center;justify-content:space-between;",
+      "gap:12px;padding:11px 14px;border-bottom:1px solid var(--divider-color)}",
+      ".heading{font-weight:600;font-size:1em;overflow-wrap:anywhere}",
+      ".controls{display:flex;align-items:center;justify-content:center;gap:8px;",
+      "padding:9px;border-bottom:1px solid var(--divider-color);flex-wrap:wrap}",
+      "button{border:1px solid var(--divider-color);border-radius:8px;",
+      "background:var(--secondary-background-color,#f5f5f5);",
+      "color:var(--primary-text-color,#222);font:inherit;min-width:38px;",
+      "min-height:40px;padding:6px 12px;cursor:pointer}",
+      "button:disabled{opacity:.45;cursor:wait}",
+      ".scroll{flex:1;min-height:0;overflow:auto;background:#7773;text-align:center;",
+      "padding:10px;box-sizing:border-box}",
+      "canvas{display:block;margin:0 auto;max-width:none;background:white;box-shadow:0 2px 8px #0003}",
+      ".status{padding:7px 12px;font-size:.85em;color:var(--secondary-text-color)}",
+      "@media(max-width:480px){.top{padding:7px 10px}.controls{gap:5px;padding:6px}",
+      "button{padding:5px 9px;min-width:35px}.scroll{padding:4px}}"
+    ].join("");
+    const dialog = document.createElement("dialog");
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    const top = document.createElement("div");
+    top.className = "top";
+    const heading = document.createElement("div");
+    heading.className = "heading";
+    heading.textContent = (it ? "Fattura Plenitude " : "Plenitude invoice ") + invoiceNumber;
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = it ? "Chiudi" : "Close";
+    close.addEventListener("click", () => dialog.close());
+    top.append(heading, close);
+
+    const controls = document.createElement("div");
+    controls.className = "controls";
+    const makeButton = (text, handler) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.addEventListener("click", handler);
+      return button;
+    };
+    const prev = makeButton("‹", () => { if (pageNumber > 1 && !busy) { pageNumber--; void render(); } });
+    const indicator = document.createElement("span");
+    indicator.textContent = "—";
+    const next = makeButton("›", () => {
+      if (pdfDocument && pageNumber < pdfDocument.numPages && !busy) {
+        pageNumber++;
+        void render();
       }
     });
+    const minus = makeButton("−", () => {
+      if (!busy && zoom > 0.6) { zoom = Math.max(0.6, zoom - 0.2); void render(); }
+    });
+    const plus = makeButton("+", () => {
+      if (!busy && zoom < 2.4) { zoom = Math.min(2.4, zoom + 0.2); void render(); }
+    });
+    controls.append(prev, indicator, next, minus, plus);
+
+    const scroll = document.createElement("div");
+    scroll.className = "scroll";
+    const canvas = document.createElement("canvas");
+    scroll.appendChild(canvas);
+    const status = document.createElement("div");
+    status.className = "status";
+    status.setAttribute("role", "status");
+    status.textContent = it ? "Caricamento visualizzatore PDF…" : "Loading PDF viewer…";
+    panel.append(top, controls, scroll, status);
+    dialog.appendChild(panel);
+    root.append(style, dialog);
+    document.body.appendChild(host);
+    this._pdfViewerDialog = dialog;
+
+    let pdfDocument = null;
+    let loadingTask = null;
+    let pageNumber = 1;
+    let zoom = 1;
+    let busy = false;
+    let closed = false;
+    let renderTask = null;
+
+    const render = async () => {
+      if (closed || busy || !pdfDocument) return;
+      busy = true;
+      prev.disabled = next.disabled = minus.disabled = plus.disabled = true;
+      status.textContent = it ? "Rendering pagina…" : "Rendering page…";
+      try {
+        const page = await pdfDocument.getPage(pageNumber);
+        if (closed) return;
+        const base = page.getViewport({ scale: 1 });
+        const fit = Math.min(1.8, Math.max(0.4, (scroll.clientWidth - 18) / base.width));
+        const viewport = page.getViewport({ scale: fit * zoom });
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.ceil(viewport.width * ratio);
+        canvas.height = Math.ceil(viewport.height * ratio);
+        canvas.style.width = viewport.width + "px";
+        canvas.style.height = viewport.height + "px";
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) throw new Error("Canvas non disponibile");
+        renderTask = page.render({
+          canvasContext: context,
+          viewport,
+          transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0]
+        });
+        await renderTask.promise;
+        if (!closed) {
+          indicator.textContent = pageNumber + " / " + pdfDocument.numPages;
+          status.textContent = "Zoom " + Math.round(zoom * 100) + "%";
+          scroll.scrollTop = 0;
+        }
+      } catch (error) {
+        if (!closed) status.textContent = it ? "Errore di rendering. Usa Scarica PDF." : "Rendering failed. Use Download PDF.";
+      } finally {
+        busy = false;
+        if (!closed) {
+          prev.disabled = pageNumber <= 1;
+          next.disabled = !pdfDocument || pageNumber >= pdfDocument.numPages;
+          minus.disabled = zoom <= 0.6;
+          plus.disabled = zoom >= 2.4;
+        }
+      }
+    };
+
+    dialog.addEventListener("close", () => {
+      closed = true;
+      if (renderTask) renderTask.cancel();
+      if (loadingTask) void loadingTask.destroy();
+      host.remove();
+      if (this._pdfViewerDialog === dialog) this._pdfViewerDialog = null;
+    }, { once: true });
+    dialog.showModal();
+
+    try {
+      const pdfjs = await this._loadPdfJs();
+      if (closed) return;
+      status.textContent = it ? "Caricamento fattura…" : "Loading invoice…";
+      loadingTask = pdfjs.getDocument({ data: new Uint8Array(await pdfBlob.arrayBuffer()), isEvalSupported: false, enableXfa: false, disableAutoFetch: true });
+      pdfDocument = await loadingTask.promise;
+      if (closed) return;
+      await render();
+    } catch (_error) {
+      if (!closed) {
+        status.textContent =
+          it ? "PDF.js non disponibile o documento non leggibile. Chiudi e usa Scarica PDF." : "PDF viewer unavailable or document unreadable. Close and use Download PDF.";
+        status.style.color = "var(--error-color,#c33)";
+      }
+    }
   }
 
   async _archive(entry) {
@@ -1697,47 +1871,73 @@ class PlenitudeInvoiceCard extends HTMLElement {
   _render() {
     if (!this._config || !this._hass) return;
     const lang = this._lang;
-    const f = fmt(lang);
     const attrs = this._sensor?.attributes;
-    const entry = this._admin && attrs?.config_entry_id;
-    const bills = attrs?.bollette ?? [];
-    const rows = bills.map((bill) => {
-      const available = entry && bill.pdf_disponibile && /^[0-9]{1,32}$/.test(bill.numero);
-      const buttons = available ? [
-        el("button", { text: tr(lang, "open_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, false) }),
-        el("button", { text: tr(lang, "download_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, true) }),
-      ] : [];
-      const date = bill.emissione ? f.dayMonthYear(parseDay(bill.emissione)) : "–";
-      const amount = typeof bill.importo === "number" ? f.eur(bill.importo) : "–";
-      const due = bill.scadenza ? f.dayMonthYear(parseDay(bill.scadenza)) : "–";
-      const detail = (bill.stato || "–") + " · " + tr(lang, "invoice_due", { due });
-      return el("li", {}, [
-        el("div", {}, [el("b", { text: date + " · " + amount }), el("div", { class: "note", text: detail })]),
-        el("div", { class: "actions" }, buttons),
-      ]);
+    // HA only sends readable entities to the frontend; the server checks the same permission again.
+    const entry = attrs?.config_entry_id;
+    const bills = Array.isArray(attrs?.bollette) ? attrs.bollette : [];
+    const previous = [...this.shadowRoot.querySelectorAll("details[data-year]")];
+    const openYears = new Set(previous.filter(node => node.open).map(node => node.dataset.year));
+    const money = value => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value))
+      ? new Intl.NumberFormat(lang === "it" ? "it-IT" : "en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value)) + " €" : "—";
+    const date = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)
+      ? value.slice(8, 10) + "/" + value.slice(5, 7) + "/" + value.slice(0, 4) : "—";
+    const groups = groupInvoicesByYear(bills);
+    const card = el("ha-card", { header: this._config.title || tr(lang, "invoices_card") });
+    const container = el("div", { class: "container" });
+    const status = el("div", { class: "notice", role: "status", text: this._busy ? tr(lang, "invoice_loading") : this._status || "" });
+    container.append(status);
+    if (this._config.show_archive !== false && entry && bills.some(bill => bill.pdf_disponibile)) {
+      container.append(el("button", { type: "button", text: tr(lang, "archive_invoices"), disabled: this._busy, onclick: () => this._archive(entry) }));
+    }
+    if (!groups.length) container.append(el("p", { class: "secondary", text: tr(lang, "no_invoices") }));
+    groups.forEach(({year, items, total}, index) => {
+      const details = el("details", { "data-year": year });
+      details.open = previous.length ? openYears.has(year) : index === 0;
+      details.append(el("summary", { text: `${year} · ${items.length} ${lang === "it" ? "fatture" : "invoices"} · ${money(total)}` }));
+      items.forEach(bill => {
+        const label = date(bill.emissione) + " · " + money(bill.importo) + (bill.numero ? " · n. " + bill.numero : "");
+        const state = String(bill.stato || "—");
+        const detail = (lang === "it" ? "Scadenza: " : "Due: ") + date(bill.scadenza) + (lang === "it" ? " · Stato: " : " · Status: ") + state.charAt(0).toUpperCase() + state.slice(1).toLowerCase();
+        const lines = el("div", { class: "details" }, [el("div", { text: label }), el("div", { class: "secondary", text: detail })]);
+        const available = entry && bill.pdf_disponibile && /^[0-9]{1,32}$/.test(bill.numero);
+        const actions = available ? el("div", { class: "pdf-actions" }, [
+          el("button", { type: "button", text: tr(lang, "open_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, false) }),
+          el("button", { type: "button", text: tr(lang, "download_invoice"), disabled: this._busy, onclick: () => this._pdf(entry, bill.numero, true) }),
+        ]) : el("span", { class: "secondary", text: lang === "it" ? "PDF non disponibile" : "PDF unavailable" });
+        details.append(el("div", { class: "invoice" }, [lines, actions]));
+      });
+      container.append(details);
     });
-    const children = [
-      el("h2", { text: this._config.title || tr(lang, "invoices_card") }),
-      entry && bills.some((bill) => bill.pdf_disponibile) ? el("button", {
-        text: tr(lang, "archive_invoices"), disabled: this._busy, onclick: () => this._archive(entry),
-      }) : null,
-      rows.length ? el("ul", {}, rows) : el("p", { class: "note", text: tr(lang, "no_invoices") }),
-      el("p", { role: "status", class: "note", text: this._busy ? tr(lang, "invoice_loading") : this._status || "" }),
-    ];
-    this.shadowRoot.replaceChildren(el("style", { text: STYLE + INVOICE_STYLE }), el("ha-card", {}, [
-      el("div", { class: "invoice-content" }, children),
-    ]));
+    card.append(container);
+    this.shadowRoot.replaceChildren(el("style", { text: INVOICE_STYLE }), card);
   }
 }
 
+function groupInvoicesByYear(bills) {
+  const groups = new Map();
+  for (const bill of bills) {
+    const year = typeof bill.emissione === "string" && /^\d{4}-\d{2}-\d{2}/.test(bill.emissione) ? bill.emissione.slice(0, 4) : "—";
+    if (!groups.has(year)) groups.set(year, []);
+    groups.get(year).push(bill);
+  }
+  return [...groups].sort(([a], [b]) => a === "—" ? 1 : b === "—" ? -1 : b.localeCompare(a)).map(([year, items]) => {
+    const sorted = [...items].sort((a, b) => String(b.emissione || "").localeCompare(String(a.emissione || "")));
+    const amounts = items.filter(bill => bill.importo !== null && bill.importo !== undefined && bill.importo !== "" && Number.isFinite(Number(bill.importo)));
+    return { year, items: sorted, total: amounts.length ? amounts.reduce((sum, bill) => sum + Number(bill.importo), 0) : null };
+  });
+}
+
 const INVOICE_STYLE = `
-  .invoice-content { padding: 16px; }
-  .invoice-content h2 { margin: 0 0 12px; }
-  .invoice-content ul { padding: 0; list-style: none; }
-  .invoice-content li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--divider-color); }
-  .invoice-content .actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .invoice-content .note { margin: 4px 0 0; }
+  .container{padding:0 16px 16px}
+  details{border-top:1px solid var(--divider-color);padding:10px 0}
+  summary{font-weight:600;cursor:pointer;line-height:1.6}
+  .invoice{display:flex;gap:12px;justify-content:space-between;align-items:center;border-top:1px solid var(--divider-color);padding:12px 0;flex-wrap:wrap}
+  .details{min-width:180px;flex:1;line-height:1.55}
+  .secondary{font-size:.88em;color:var(--secondary-text-color)}
+  button{cursor:pointer;padding:9px 12px;border-radius:8px;background:var(--primary-color);color:var(--text-primary-color,#fff);border:0;min-height:38px;font:inherit}
+  .pdf-actions{display:flex;gap:8px;flex-wrap:wrap}
+  button:disabled{opacity:.6;cursor:wait}
+  .notice{font-size:.88em;color:var(--secondary-text-color);padding:6px 0}
 `;
 
 // The cards are defined in the registry that the frontend uses. Up to Home Assistant 2026.10 the page starts this

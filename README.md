@@ -406,3 +406,7 @@ cards' test page, and how to release. Notes on the customer area's web services 
 ## License
 [MIT](LICENSE). *Eni Plenitude* and *Plenitude* are trademarks of their owners and are used here only to say
 which service the integration works with.
+
+## Invoice history (EnrCol fork)
+
+The `custom:plenitude-invoice-card` groups invoices by issue year, with annual totals and a bundled PDF.js viewer. PDF access requires read permission on the supply's latest invoice sensor. Set `show_archive: false` when the dashboard has a separate archive shortcut.

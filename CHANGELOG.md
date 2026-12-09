@@ -8,6 +8,8 @@ All notable changes to this project are listed here. The format follows
 
 Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
+- Invoice history: collapsible issue years, per-year totals, bundled PDF.js viewer and optional `show_archive: false` for dashboards with an external archive shortcut. PDF and archive actions require read access to the invoice sensor of the selected electricity supply (internal automations remain supported).
+
 - Bill PDFs on the NAS archive use the name shared with the other utilities:
   `ANNO/AAAA-MM-GG-bolletta-luce-eni-plenitude-<mese1>-<mese2>-<anno>-<numero>.pdf`. The bimester is the two
   months before the issue month. PDFs archived as `fattura-<numero>.pdf`, or mapped by the archive index, are

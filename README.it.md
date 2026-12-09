@@ -408,3 +408,7 @@ dell'area clienti sono in [docs/protocol.md](docs/protocol.md). Le modifiche son
 ## Licenza
 [MIT](LICENSE). *Eni Plenitude* e *Plenitude* sono marchi dei rispettivi proprietari e sono citati solo per dire
 con quale servizio funziona l'integrazione.
+
+## Storico fatture (fork EnrCol)
+
+La card `custom:plenitude-invoice-card` mostra le fatture raggruppate per anno di emissione, con totali e visualizzatore PDF.js locale. Il PDF richiede l’accesso in lettura al sensore dell’ultima bolletta della fornitura. Per una dashboard con pulsante di archiviazione separato, imposta `show_archive: false`.
