@@ -62,7 +62,7 @@ def test_versions_match() -> None:
     manifest = _load(INTEGRATION / "manifest.json")["version"]
     const = _first(r'^VERSION = "([^"]+)"', INTEGRATION / "const.py")
     cards = _first(r'^const CARD_VERSION = "([^"]+)";', INTEGRATION / "frontend" / "plenitude-cards.js")
-    changelog = _first(r"^## \[(\d+\.\d+\.\d+)\]", ROOT / "CHANGELOG.md")
+    changelog = _first(r"^## \[(\d+\.\d+\.\d+(?:b\d+)?)\]", ROOT / "CHANGELOG.md")
     assert manifest == const == cards == changelog
 
 

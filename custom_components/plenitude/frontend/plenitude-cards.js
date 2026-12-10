@@ -26,7 +26,7 @@
  * and hand-drawn SVG. Text that comes from outside (category names) is always set with textContent.
  */
 
-const CARD_VERSION = "0.6.1";
+const CARD_VERSION = "0.6.2b1";
 
 // ------------------------------------------------------------------------------------------- language
 
@@ -1642,24 +1642,70 @@ class PlenitudeInvoiceCard extends HTMLElement {
   async _pdf(entry, number, download) {
     await this._run(async () => {
       const path = "/api/plenitude/invoice/" + encodeURIComponent(entry) + "/" + encodeURIComponent(number);
-      const response = await this._hass.fetchWithAuth(path + (download ? "?download=1" : ""), { cache: "no-store" });
-      const type = response.headers.get("content-type")?.split(";", 1)[0].trim();
-      if (!response.ok || type !== "application/pdf") throw new Error("Invalid PDF response");
-      const pdf = await response.blob();
-      if (pdf.size < 5 || new TextDecoder("ascii").decode(await pdf.slice(0, 5).arrayBuffer()) !== "%PDF-") {
-        throw new Error("Invalid PDF content");
+      if (download) {
+        try {
+          await this._downloadSigned(path, "fattura-" + number + ".pdf");
+          return this._lang === "it" ? "Richiesta di download inviata." : "Download requested.";
+        } catch (_signError) { /* Signing failed: use the original authenticated blob method. */ }
       }
-      if (!download) {
-        await this._viewPdfWithPdfJs(pdf, number);
-        return;
-      }
-      const url = URL.createObjectURL(pdf);
-      const link = el("a", { href: url, download: "fattura-" + number + ".pdf" });
-      this.shadowRoot.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 120_000);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 60000);
+      try {
+        const response = await this._hass.fetchWithAuth(path, { cache: "no-store", signal: controller.signal });
+        const type = response.headers.get("content-type")?.split(";", 1)[0].trim();
+        if (!response.ok) return "PDF: HTTP " + response.status;
+        if (type !== "application/pdf") throw new Error("Invalid PDF response");
+        const pdf = await response.blob();
+        if (pdf.size < 5 || new TextDecoder("ascii").decode(await pdf.slice(0, 5).arrayBuffer()) !== "%PDF-") {
+          throw new Error("Invalid PDF content");
+        }
+        if (!download) {
+          await this._viewPdfWithPdfJs(pdf, number);
+          return;
+        }
+        const url = URL.createObjectURL(pdf);
+        const link = el("a", { href: url, download: "fattura-" + number + ".pdf" });
+        this.shadowRoot.append(link);
+        try { link.click(); } finally {
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 120_000);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return this._lang === "it" ? "Timeout recupero PDF." : "PDF request timed out.";
+        throw error;
+      } finally { clearTimeout(timeout); }
     });
+  }
+
+  async _downloadSigned(path, filename) {
+    // HA signs this exact same-origin path using the current user's session.
+    // Never log, persist or share the temporary signature.
+    let timer;
+    let result;
+    try {
+      result = await Promise.race([
+        this._hass.callWS({type: "auth/sign_path", path: path + "?download=1", expires: 120}),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Timeout firma URL")), 15000);
+        })
+      ]);
+    } finally { clearTimeout(timer); }
+    if (!result || typeof result.path !== "string" || !result.path.startsWith("/")) {
+      throw new Error("URL firmato non valido");
+    }
+    const url = new URL(result.path, window.location.origin);
+    if (url.origin !== window.location.origin || url.pathname !== path ||
+        url.searchParams.get("download") !== "1" || !url.searchParams.get("authSig")) {
+      throw new Error("URL firmato non valido");
+    }
+    const anchor = document.createElement("a");
+    anchor.href = url.pathname + url.search;
+    anchor.download = filename;
+    anchor.rel = "noreferrer";
+    anchor.referrerPolicy = "no-referrer";
+    anchor.style.display = "none";
+    this.shadowRoot.appendChild(anchor);
+    try { anchor.click(); } finally { anchor.remove(); }
   }
 
   async _loadPdfJs() {

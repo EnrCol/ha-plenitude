@@ -30,6 +30,10 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
+## [0.6.2b1] - 2026-12-10
+
+- Mobile PDF download: short-lived signed HA URL, internal blob fallback, local viewer.
+
 ## [0.6.1] - 2026-12-09
 
 - Personal fork: invoice history grouped by issue year, annual totals, local PDF.js viewer and supply-scoped PDF/archive permissions.

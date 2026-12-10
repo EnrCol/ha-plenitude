@@ -68,11 +68,7 @@ def _bills(coordinator: PlenitudeCoordinator) -> dict[str, Bill]:
     bills = coordinator.bills
     if bills is None:
         return {}
-    return {
-        bill.number: bill
-        for bill in bills.items
-        if bill.number and bill.pdf_id and _NUMBER.fullmatch(bill.number)
-    }
+    return {bill.number: bill for bill in bills.items if bill.number and bill.pdf_id and _NUMBER.fullmatch(bill.number)}
 
 
 def _numbers(coordinator: PlenitudeCoordinator) -> set[str]:
@@ -165,6 +161,7 @@ class InvoicePDFView(HomeAssistantView):
             "Content-Type": "application/pdf",
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
         }
         try:
             location = await _nas(self.hass)
