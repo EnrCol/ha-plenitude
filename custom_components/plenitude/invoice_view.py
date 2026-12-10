@@ -180,8 +180,7 @@ def async_register_invoices(hass: HomeAssistant) -> None:
     hass.http.register_view(InvoicePDFView(hass))
     lock = asyncio.Lock()
 
-    async def download_missing(call: ServiceCall) -> dict[str, int]:
-        entry_id = call.data["entry_id"]
+    async def _archive_entry(call: ServiceCall, entry_id: str, number: str | None, counts: dict[str, int]) -> None:
         coordinator = _coordinator(hass, entry_id)
         if coordinator is None:
             raise HomeAssistantError("Fornitura Plenitude non disponibile")
@@ -195,26 +194,56 @@ def async_register_invoices(hass: HomeAssistant) -> None:
             location = await _nas(hass)
         except InvoiceArchiveUnavailable as err:
             raise HomeAssistantError(str(err)) from None
+        bills = sorted(_bills(coordinator).items())
+        if number:
+            bills = [(n, bill) for n, bill in bills if n == number]
+        for bill_number, bill in bills:
+            try:
+                path = await _target(hass, location, entry_id, bill)
+                if await hass.async_add_executor_job(_archived, path):
+                    counts["present"] += 1
+                    continue
+                data = await coordinator.async_download_bill(bill_number)
+                await hass.async_add_executor_job(_save, path, data)
+            except _DOWNLOAD_FAILED:
+                counts["failed"] += 1
+            else:
+                counts["saved"] += 1
+
+    async def download_missing(call: ServiceCall) -> dict[str, int]:
+        """Same action as the other utility integrations: optional account and invoice, counts back."""
+        entry_id = call.data.get("config_entry_id") or call.data.get("entry_id")
+        number = str(call.data.get("invoice_number") or "").strip() or None
+        if entry_id:
+            entry_ids = [entry_id]
+        else:
+            # Every loaded electricity supply (bills are a feature of the electricity contract).
+            entry_ids = [
+                entry.entry_id
+                for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+                if _coordinator(hass, entry.entry_id) is not None
+            ]
+            if not entry_ids:
+                raise HomeAssistantError("Fornitura Plenitude non disponibile")
         counts = {"saved": 0, "present": 0, "failed": 0}
         async with lock:
-            for number, bill in sorted(_bills(coordinator).items()):
-                try:
-                    path = await _target(hass, location, entry_id, bill)
-                    if await hass.async_add_executor_job(_archived, path):
-                        counts["present"] += 1
-                        continue
-                    data = await coordinator.async_download_bill(number)
-                    await hass.async_add_executor_job(_save, path, data)
-                except _DOWNLOAD_FAILED:
-                    counts["failed"] += 1
-                else:
-                    counts["saved"] += 1
+            for one in entry_ids:
+                await _archive_entry(call, one, number, counts)
+        if number and not any(counts.values()):
+            raise HomeAssistantError("Fattura Plenitude non trovata o senza PDF")
         return counts
 
     hass.services.async_register(
         DOMAIN,
         "download_invoices",
         download_missing,
-        schema=vol.Schema({vol.Required("entry_id"): str}),
+        schema=vol.Schema(
+            {
+                vol.Optional("config_entry_id"): str,
+                # Name used up to 0.6.x, still accepted.
+                vol.Optional("entry_id"): str,
+                vol.Optional("invoice_number"): str,
+            }
+        ),
         supports_response=SupportsResponse.OPTIONAL,
     )

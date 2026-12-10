@@ -9,16 +9,16 @@
     "energy.meters_monitoring"
   ],
   "codeowners": [
-    "@paoloaq"
+    "@EnrCol"
   ],
   "config_flow": true,
   "dependencies": [
     "recorder"
   ],
-  "documentation": "https://github.com/paoloaq/ha-plenitude",
+  "documentation": "https://github.com/EnrCol/ha-plenitude",
   "integration_type": "service",
   "iot_class": "cloud_polling",
-  "issue_tracker": "https://github.com/paoloaq/ha-plenitude/issues",
+  "issue_tracker": "https://github.com/EnrCol/ha-plenitude/issues",
   "requirements": [],
   "version": "0.6.2b1"
 }

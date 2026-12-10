@@ -2,10 +2,17 @@
 
 [![Marketplace e HACS: repository personalizzato](https://img.shields.io/badge/Marketplace%20%7C%20HACS-custom%20repository-41BDF5)](#installazione)
 [![Home Assistant 2026.9+](https://img.shields.io/badge/Home%20Assistant-2026.9%2B-18BCF2)](https://www.home-assistant.io/)
-[![Test](https://github.com/paoloaq/ha-plenitude/actions/workflows/tests.yml/badge.svg)](https://github.com/paoloaq/ha-plenitude/actions/workflows/tests.yml)
+[![Test](https://github.com/EnrCol/ha-plenitude/actions/workflows/tests.yml/badge.svg)](https://github.com/EnrCol/ha-plenitude/actions/workflows/tests.yml)
 [![Licenza: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 [English](README.md) · **Italiano**
+
+> **Fork di [paoloaq/ha-plenitude](https://github.com/paoloaq/ha-plenitude).**
+> Questo fork personalizza l'integrazione e aggiunge funzioni per il **contratto luce**:
+> storico bollette con PDF, archivio NAS e prezzo da sensore PUN per le offerte indicizzate.
+> Le funzioni aggiunte non coprono il gas.
+> Per problemi delle funzioni originali (consumi, statistiche) fai riferimento al progetto originale;
+> per le funzioni del fork apri una segnalazione qui.
 
 Un'integrazione di Home Assistant che porta in Home Assistant i consumi di luce e gas della tua area clienti
 [Eni Plenitude](https://eniplenitude.com):
@@ -69,9 +76,9 @@ Dipende dalla versione di Home Assistant: dalla **2026.11** HACS fa parte di Hom
 fino alla 2026.10 è l'integrazione personalizzata HACS.
 
 ### Con il Marketplace (Home Assistant 2026.11 e successive, consigliata)
-1. Apri **Impostazioni → Marketplace**, scheda **Aggiungi dal collegamento**. Oppure apri [questo link](https://my.home-assistant.io/redirect/marketplace_repository/?owner=paoloaq&repository=ha-plenitude&category=integration):
+1. Apri **Impostazioni → Marketplace**, scheda **Aggiungi dal collegamento**. Oppure apri [questo link](https://my.home-assistant.io/redirect/marketplace_repository/?owner=EnrCol&repository=ha-plenitude&category=integration):
    chiede di aggiungere il repository al Marketplace del tuo Home Assistant.
-2. In **Collegamento GitHub** inserisci `https://github.com/paoloaq/ha-plenitude`, come **Tipo** scegli
+2. In **Collegamento GitHub** inserisci `https://github.com/EnrCol/ha-plenitude`, come **Tipo** scegli
    **Integrazione**, poi seleziona **Aggiungi**. La prima volta il Marketplace chiede di collegare GitHub
    (**Collega GitHub**): ricevi un codice da inserire su GitHub, e il collegamento legge solo informazioni pubbliche.
 3. Cerca **Eni Plenitude**, aprila e scegli **Installa**.
@@ -82,12 +89,12 @@ Marketplace prende in carico HACS e i repository aggiunti, Eni Plenitude compres
 
 ### Con HACS (Home Assistant 2026.10 e precedenti)
 1. In Home Assistant apri **HACS**, poi il menu **⋮ → Repository personalizzati**.
-2. Aggiungi `https://github.com/paoloaq/ha-plenitude` con tipo **Integrazione**.
+2. Aggiungi `https://github.com/EnrCol/ha-plenitude` con tipo **Integrazione**.
 3. Cerca **Eni Plenitude**, aprila e scegli **Scarica**.
 4. Riavvia Home Assistant.
 
 ### A mano
-1. Scarica l'[ultima versione](https://github.com/paoloaq/ha-plenitude/releases/latest) e copia la cartella
+1. Scarica l'[ultima versione](https://github.com/EnrCol/ha-plenitude/releases/latest) e copia la cartella
    `custom_components/plenitude` nella cartella `custom_components` della configurazione di Home Assistant (quella
    che contiene `configuration.yaml`; con Docker, la cartella montata su `/config`).
 2. Riavvia Home Assistant.
@@ -414,3 +421,16 @@ con quale servizio funziona l'integrazione.
 La card `custom:plenitude-invoice-card` mostra le fatture raggruppate per anno di emissione, con totali e visualizzatore PDF.js locale. Il PDF richiede l’accesso in lettura al sensore dell’ultima bolletta della fornitura. Per una dashboard con pulsante di archiviazione separato, imposta `show_archive: false`.
 
 La beta 0.6.2b1 usa un URL HA firmato temporaneo per il download PDF, con fallback blob interno e visualizzatore locale. [Note e collaudo](docs/mobile-pdf-beta.md).
+
+## Ambito e manutenzione
+
+Questa integrazione è considerata **completa**. Gli interventi futuri riguardano solo:
+
+- bug e regressioni;
+- modifiche del portale del fornitore;
+- compatibilità con le nuove versioni di Home Assistant;
+- funzionalità realmente utili a un numero significativo di utenti.
+
+Non vengono accettate personalizzazioni per singoli casi o nuove opzioni di configurazione
+che aumentano la complessità senza un beneficio generale. L'obiettivo è un'integrazione
+affidabile e semplice da mantenere.

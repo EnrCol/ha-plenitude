@@ -32,7 +32,7 @@ const CARD_VERSION = "0.6.2b1";
 
 const STRINGS = {
   it: {
-    invoices_card: "Fatture emesse",
+    invoices_card: "Bollette · Plenitude",
     invoices_card_desc: "Storico delle fatture emesse con download PDF.",
     open_invoice: "Apri PDF",
     invoice_due: "Scade il {due}",
@@ -126,7 +126,7 @@ const STRINGS = {
     cat_altro: "Altro",
   },
   en: {
-    invoices_card: "Issued invoices",
+    invoices_card: "Bills · Plenitude",
     invoices_card_desc: "Issued invoices and PDF downloads.",
     open_invoice: "Open PDF",
     invoice_due: "Due {due}",
@@ -1939,7 +1939,7 @@ class PlenitudeInvoiceCard extends HTMLElement {
     groups.forEach(({year, items, total}, index) => {
       const details = el("details", { "data-year": year });
       details.open = previous.length ? openYears.has(year) : index === 0;
-      details.append(el("summary", { text: `${year} · ${items.length} ${lang === "it" ? "fatture" : "invoices"} · ${money(total)}` }));
+      details.append(el("summary", { text: `${year} · ${items.length} ${lang === "it" ? (items.length === 1 ? "fattura" : "fatture") : (items.length === 1 ? "invoice" : "invoices")} · ${money(total)}` }));
       items.forEach(bill => {
         const label = date(bill.emissione) + " · " + money(bill.importo) + (bill.numero ? " · n. " + bill.numero : "");
         const state = String(bill.stato || "—");
@@ -2030,7 +2030,7 @@ for (const [type, name, description] of [
         return tr(pageLang(), description);
       },
       preview: false,
-      documentationURL: "https://github.com/paoloaq/ha-plenitude",
+      documentationURL: "https://github.com/EnrCol/ha-plenitude",
     });
   }
 }
