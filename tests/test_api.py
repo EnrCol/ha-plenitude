@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from datetime import date, timedelta
 from http.cookies import SimpleCookie
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -17,7 +18,9 @@ from custom_components.plenitude.api import (
     FIREFOX_VERSION_DATE,
     SAME_ORIGIN,
     SAME_SITE,
+    PlenitudeAuthError,
     PlenitudeClient,
+    PlenitudeSessionExpired,
     _trace,
     user_agent,
 )
@@ -271,6 +274,21 @@ async def test_a_refused_energy_profile_does_not_stop_the_others(records: Record
         "Energy profile refused for the supply POWER (ATTIVO, RETAIL, analysis yes): "
         "/api/profilo-energetico-services/…/users/…/supplies: HTTP 400"
     )
+
+
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [(403048, PlenitudeAuthError), (500001, PlenitudeAuthError), (403005, PlenitudeSessionExpired)],
+)
+async def test_gigya_refresh_distinguishes_temporary_errors_from_expired_sessions(code, error_type) -> None:
+    async with aiohttp.ClientSession() as session:
+        client = PlenitudeClient(session)
+        client.login_token = "test-token"
+        with (
+            patch.object(client, "_gigya", side_effect=PlenitudeAuthError(code, "Synthetic Gigya error")),
+            pytest.raises(error_type),
+        ):
+            await client.check_gigya_session()
 
 
 class StopBeforeTheNetwork(Exception):

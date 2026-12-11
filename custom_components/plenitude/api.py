@@ -567,6 +567,8 @@ class PlenitudeClient:
         try:
             result = await self._gigya("accounts.getJWT", {"login_token": self.login_token, "authMode": "cookie"})
         except PlenitudeAuthError as err:
+            if not err.needs_user:
+                raise
             raise PlenitudeSessionExpired(str(err)) from err
         self._last_jwt = result["id_token"]
         return token_lifetime(self._last_jwt)

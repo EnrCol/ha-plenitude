@@ -593,7 +593,7 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         self._failures += 1
         self.update_interval = delay
         _LOGGER.warning("Plenitude: sync failed (%s), next attempt in %d minutes", failure, delay.total_seconds() // 60)
-        if self.commodity == COMMODITY_POWER:
+        if self.commodity == COMMODITY_POWER and failure.translation_key != "login_rate_limited":
             await self._update_bills()
         if self.data is not None:
             raise failure
