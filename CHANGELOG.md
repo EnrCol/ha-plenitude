@@ -30,7 +30,7 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
-## [0.6.2b1] - 2026-12-10
+## [0.6.2] - 2026-12-12
 
 - Mobile PDF download: short-lived signed HA URL, internal blob fallback, local viewer.
 
