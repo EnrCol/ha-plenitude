@@ -15,7 +15,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
-from custom_components.plenitude.api import CATEGORIES, ROME, PlenitudeAuthError, PlenitudeSessionExpired
+from custom_components.plenitude.api import CATEGORIES, ROME, Account, PlenitudeAuthError, PlenitudeSessionExpired
 from custom_components.plenitude.bands import BANDS, PRICE_MODE, band, price_of
 from custom_components.plenitude.const import (
     CONF_SUPPLY,
@@ -320,12 +320,23 @@ async def test_statistic_names_follow_the_server_language(
     assert names == {ENERGY: energy, f"{PREFIX}_f1": band_f1, f"{PREFIX}_cat_comfort_ambientale": category}
 
 
-async def test_refused_login_asks_for_the_password(hass: HomeAssistant, fake_client: FakePortal) -> None:
-    """Session over and password refused: the entry stops and Home Assistant starts the re-authentication."""
+@pytest.mark.parametrize(
+    "error",
+    [
+        PlenitudeAuthError(403042, "Invalid LoginID"),
+        PlenitudeAuthError(401020, "Login Failed Captcha Required"),
+        PlenitudeAuthError(206002, "Account Pending Verification"),
+    ],
+)
+async def test_refused_login_asks_for_the_password(
+    hass: HomeAssistant, fake_client: FakePortal, error: PlenitudeAuthError
+) -> None:
+    """Session over and password refused (or a check only the user can pass): the entry stops and Home Assistant
+    starts the re-authentication."""
     with (
         patch.object(FakeClient, "has_portal_session", return_value=False),
         patch.object(FakeClient, "open_portal_session", side_effect=PlenitudeSessionExpired("expired")),
-        patch.object(FakeClient, "login", side_effect=PlenitudeAuthError(403042, "Invalid LoginID")),
+        patch.object(FakeClient, "login", side_effect=error),
     ):
         entry = MockConfigEntry(
             domain=DOMAIN,
@@ -341,6 +352,37 @@ async def test_refused_login_asks_for_the_password(hass: HomeAssistant, fake_cli
     assert entry.error_reason_translation_key == "login_refused"
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [flow["context"]["source"] for flow in flows] == [SOURCE_REAUTH]
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (PlenitudeAuthError(403048, "Rate limit exceeded"), "login_rate_limited"),
+        (PlenitudeAuthError(500001, "General Server Error"), "login_failed"),
+    ],
+)
+async def test_temporary_login_errors_retry_the_setup(
+    hass: HomeAssistant, fake_client: FakePortal, error: PlenitudeAuthError, reason: str
+) -> None:
+    """Too many requests (403048) is not a wrong password: no re-authentication, the setup is retried later."""
+    with (
+        patch.object(FakeClient, "has_portal_session", return_value=False),
+        patch.object(FakeClient, "open_portal_session", side_effect=PlenitudeSessionExpired("expired")),
+        patch.object(FakeClient, "login", side_effect=error),
+    ):
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            title="Plenitude luce",
+            unique_id=supply_key(POD),
+            data={"email": "test@example.com", "password": "x", CONF_SUPPLY: supply_key(POD)},
+            options={PRICE_MODE: "none"},
+        )
+        entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert entry.error_reason_translation_key == reason
+    assert not hass.config_entries.flow.async_progress_by_handler(DOMAIN)
 
 
 async def test_network_error_retries_the_setup(hass: HomeAssistant, fake_client: FakePortal) -> None:
@@ -479,7 +521,22 @@ async def test_removal_closes_the_login(hass: HomeAssistant, fake_client: FakePo
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert fake_client.logouts == logouts + 1
+    assert fake_client.logout_accounts[-1] is None  # no stored supply: the Gigya login only
     assert await session_store(hass, entry.entry_id).async_load() is None
+
+
+async def test_removal_closes_the_portal_session_too(hass: HomeAssistant, fake_client: FakePortal) -> None:
+    """With the stored supply the logout gets the customer code, so the portal session is closed as well."""
+    entry = await setup(hass, {PRICE_MODE: "none"})
+    await session_store(hass, entry.entry_id).async_save(
+        {
+            "session": {"login_token": "fake", "cookies": []},
+            "supply": {"client_code": "C", "account_code": "A", "contract_id": "1", "house_id": "2"},
+        }
+    )
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert fake_client.logout_accounts[-1] == Account(client_code="C", account_code="A")
 
 
 async def test_refused_days_and_months_do_not_block_the_import(

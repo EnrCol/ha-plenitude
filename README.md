@@ -2,10 +2,17 @@
 
 [![Marketplace and HACS: custom repository](https://img.shields.io/badge/Marketplace%20%7C%20HACS-custom%20repository-41BDF5)](#installation)
 [![Home Assistant 2026.9+](https://img.shields.io/badge/Home%20Assistant-2026.9%2B-18BCF2)](https://www.home-assistant.io/)
-[![Tests](https://github.com/paoloaq/ha-plenitude/actions/workflows/tests.yml/badge.svg)](https://github.com/paoloaq/ha-plenitude/actions/workflows/tests.yml)
+[![Tests](https://github.com/EnrCol/ha-plenitude/actions/workflows/tests.yml/badge.svg)](https://github.com/EnrCol/ha-plenitude/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **English** · [Italiano](README.it.md)
+
+> **Fork of [paoloaq/ha-plenitude](https://github.com/paoloaq/ha-plenitude).**
+> This fork customizes the integration and adds features for the **electricity contract**:
+> bill history with PDFs, NAS archive and price from a PUN sensor for indexed offers.
+> The added features do not cover gas.
+> For problems with the original features (consumption, statistics) refer to the original project;
+> for the features of this fork open an issue here.
 
 A Home Assistant integration that brings the electricity and gas consumption of your
 [Eni Plenitude](https://eniplenitude.com) customer area into Home Assistant:
@@ -69,9 +76,9 @@ It depends on your version of Home Assistant: from **2026.11** HACS is part of H
 **Marketplace**; up to 2026.10 it is the HACS custom integration.
 
 ### With the Marketplace (Home Assistant 2026.11 and later, recommended)
-1. Open **Settings → Marketplace**, tab **Add from link**. Or open [this link](https://my.home-assistant.io/redirect/marketplace_repository/?owner=paoloaq&repository=ha-plenitude&category=integration): it asks to add the repository
+1. Open **Settings → Marketplace**, tab **Add from link**. Or open [this link](https://my.home-assistant.io/redirect/marketplace_repository/?owner=EnrCol&repository=ha-plenitude&category=integration): it asks to add the repository
    to the Marketplace of your Home Assistant.
-2. As **GitHub link** enter `https://github.com/paoloaq/ha-plenitude`, as **Type** choose **Integration**, then
+2. As **GitHub link** enter `https://github.com/EnrCol/ha-plenitude`, as **Type** choose **Integration**, then
    select **Add**. The first time the Marketplace asks you to **Connect GitHub**: you get a code to enter on GitHub,
    and the connection only reads public information.
 3. Search for **Eni Plenitude**, open it and select **Install**.
@@ -82,12 +89,12 @@ Marketplace takes over HACS and the repositories added to it, Eni Plenitude incl
 
 ### With HACS (Home Assistant 2026.10 and earlier)
 1. In Home Assistant open **HACS**, then the menu **⋮ → Custom repositories**.
-2. Add `https://github.com/paoloaq/ha-plenitude` with type **Integration**.
+2. Add `https://github.com/EnrCol/ha-plenitude` with type **Integration**.
 3. Search for **Eni Plenitude**, open it and select **Download**.
 4. Restart Home Assistant.
 
 ### Manually
-1. Download the [latest release](https://github.com/paoloaq/ha-plenitude/releases/latest) and copy the folder
+1. Download the [latest release](https://github.com/EnrCol/ha-plenitude/releases/latest) and copy the folder
    `custom_components/plenitude` into the `custom_components` folder of your Home Assistant configuration (the
    folder that contains `configuration.yaml`; with Docker, the folder mounted on `/config`).
 2. Restart Home Assistant.
@@ -360,6 +367,9 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - **"Plenitude refused the login".** The password changed, or Plenitude asks for an additional verification. Sign
   in to the customer area with a browser, then open the request to sign in again in **Settings → Devices &
   services** and enter the password.
+- **"Too many attempts".** Plenitude limits the logins made in a short time (Gigya error 403048): it is not a wrong
+  password, and entering it again does not help. Wait a few minutes and try again; once configured, the integration
+  tries again by itself.
 - **"The customer area refuses the data of the account".** Update to 0.3.5 or later: with Home Assistant
   2026.9 earlier versions lost the session cookies (see [docs/protocol.md](docs/protocol.md)). If it still
   happens, check that the customer area works in a browser, turn on the debug log and open an issue. Once
@@ -412,3 +422,15 @@ which service the integration works with.
 The `custom:plenitude-invoice-card` groups invoices by issue year, with annual totals and a bundled PDF.js viewer. PDF access requires read permission on the supply's latest invoice sensor. Set `show_archive: false` when the dashboard has a separate archive shortcut.
 
 Since 0.6.2, the integration uses a short-lived HA-signed URL for PDF downloads, with internal blob fallback and a bundled viewer. [Beta notes](docs/mobile-pdf-beta.md).
+
+## Scope and maintenance
+
+This integration is considered **complete**. Future work covers only:
+
+- bugs and regressions;
+- changes to the supplier's portal;
+- compatibility with new Home Assistant releases;
+- features genuinely useful to a significant number of users.
+
+Customizations for single cases, or new configuration options that add complexity without a
+general benefit, are not accepted. The goal is an integration that is reliable and simple to maintain.
