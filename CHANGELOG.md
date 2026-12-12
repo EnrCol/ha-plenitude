@@ -38,6 +38,19 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 - README: nota sul fork (funzioni aggiunte per il contratto luce). Documentazione, segnalazioni e link della card puntano a EnrCol/ha-plenitude. Il vecchio campo `entry_id` dell'azione funziona ancora.
 - Login più robusto: il rate limit di Gigya non viene più scambiato per password errata, timeout su ogni richiesta, chiusura della sessione del portale alla rimozione, nessun nuovo tentativo che amplifica il rate limit.
 
+### Fixed
+- Login: Gigya's rate limit (error 403048, too many requests) started the re-authentication and was shown as refused
+  credentials, so entering the password again made it worse. It is now a temporary error: the configuration says to
+  wait a few minutes, a configured entry tries again later without asking for the password. An account pending
+  registration or verification (206xxx) now asks the user instead of signing in with the password at every update;
+  in the configuration, server errors (5xxxxx) show *cannot reach the customer area* instead of *credentials refused*.
+- Requests to Gigya and to the customer area had no timeout: aiohttp waits up to 5 minutes and Home Assistant's
+  sessions set none, so a request left hanging held the update, or the configuration, for that long. Every request
+  now gives up after 60 seconds (15 to connect) and the update is retried later.
+- Removing an entry closed only its Gigya login: the session of the customer area stayed open on the portal until it
+  expired. The removal now also logs out of the customer area, with the account of the saved supply.
+- A temporary error during Gigya token renewal leaves the existing login in place. If Gigya rejects a sync with a rate limit, the invoice request also waits for the next sync.
+
 ## [0.6.2] - 2026-12-12
 
 - Mobile PDF download: short-lived signed HA URL, internal blob fallback, local viewer.

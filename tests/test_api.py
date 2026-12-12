@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from datetime import date, timedelta
 from http.cookies import SimpleCookie
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import aiohttp
 import pytest
@@ -17,7 +18,9 @@ from custom_components.plenitude.api import (
     FIREFOX_VERSION_DATE,
     SAME_ORIGIN,
     SAME_SITE,
+    PlenitudeAuthError,
     PlenitudeClient,
+    PlenitudeSessionExpired,
     _trace,
     user_agent,
 )
@@ -271,3 +274,78 @@ async def test_a_refused_energy_profile_does_not_stop_the_others(records: Record
         "Energy profile refused for the supply POWER (ATTIVO, RETAIL, analysis yes): "
         "/api/profilo-energetico-services/…/users/…/supplies: HTTP 400"
     )
+
+
+@pytest.mark.parametrize(
+    ("code", "error_type"),
+    [(403048, PlenitudeAuthError), (500001, PlenitudeAuthError), (403005, PlenitudeSessionExpired)],
+)
+async def test_gigya_refresh_distinguishes_temporary_errors_from_expired_sessions(code, error_type) -> None:
+    async with aiohttp.ClientSession() as session:
+        client = PlenitudeClient(session)
+        client.login_token = "test-token"
+        with (
+            patch.object(client, "_gigya", side_effect=PlenitudeAuthError(code, "Synthetic Gigya error")),
+            pytest.raises(error_type),
+        ):
+            await client.check_gigya_session()
+
+
+class StopBeforeTheNetwork(Exception):
+    """Raised by ``RecordingSession`` instead of sending a request."""
+
+
+class RecordingSession:
+    """Session that records the arguments of every request and stops it before the network."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+        self.cookie_jar = aiohttp.CookieJar()
+
+    def _record(self, method: str, url: str, **kwargs):
+        self.calls.append((method, url, kwargs))
+        raise StopBeforeTheNetwork
+
+    def get(self, url: str, **kwargs):
+        return self._record("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs):
+        return self._record("POST", url, **kwargs)
+
+    def request(self, method: str, url: str, **kwargs):
+        return self._record(method, url, **kwargs)
+
+
+async def test_every_request_has_a_timeout() -> None:
+    """aiohttp waits up to 5 minutes by default and Home Assistant's sessions set no timeout: every request sets one."""
+    from custom_components.plenitude.api import REQUEST_TIMEOUT, Account
+
+    session = RecordingSession()
+    client = PlenitudeClient(session)
+
+    async def portal_session() -> None:
+        client.check_gigya_session = _zero
+        await client.open_portal_session()
+
+    async def portal_logout() -> None:
+        client.login_token = None
+        client.has_portal_session = lambda: True
+        await client.logout(Account("C", "A"))
+
+    requests = (
+        lambda: client.login("someone@example.com", "password"),  # landing page
+        lambda: client._gigya("accounts.getJWT", {}),  # every Gigya call
+        lambda: client._service("GET", "/api/anything"),  # every service of the portal
+        portal_session,  # getJwe
+        portal_logout,  # logout of the portal
+    )
+    for request in requests:
+        with pytest.raises(StopBeforeTheNetwork):
+            await request()
+    assert len(session.calls) == len(requests)
+    assert [url for _, url, kwargs in session.calls if kwargs.get("timeout") is not REQUEST_TIMEOUT] == []
+    assert REQUEST_TIMEOUT.total is not None and REQUEST_TIMEOUT.total < 300
+
+
+async def _zero() -> int:
+    return 0
