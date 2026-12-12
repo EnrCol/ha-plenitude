@@ -410,3 +410,5 @@ which service the integration works with.
 ## Invoice history (EnrCol fork)
 
 The `custom:plenitude-invoice-card` groups invoices by issue year, with annual totals and a bundled PDF.js viewer. PDF access requires read permission on the supply's latest invoice sensor. Set `show_archive: false` when the dashboard has a separate archive shortcut.
+
+Since 0.6.2, the integration uses a short-lived HA-signed URL for PDF downloads, with internal blob fallback and a bundled viewer. [Beta notes](docs/mobile-pdf-beta.md).

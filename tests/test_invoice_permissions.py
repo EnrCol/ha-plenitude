@@ -61,7 +61,7 @@ async def test_pdf_rejects_denied_user_and_unknown_document(scope):
 
 
 async def test_archive_rejects_denied_user_and_allows_internal_automation(scope, monkeypatch):
-    coordinator, _, user = scope
+    _coordinator, _, user = scope
     hass = SimpleNamespace(
         http=MagicMock(), services=MagicMock(), auth=SimpleNamespace(async_get_user=AsyncMock(return_value=user))
     )
@@ -76,3 +76,38 @@ async def test_archive_rejects_denied_user_and_allows_internal_automation(scope,
     assert await handler(call) == {"saved": 0, "present": 0, "failed": 0}
     call.context.user_id = None
     assert await handler(call) == {"saved": 0, "present": 0, "failed": 0}
+
+
+async def test_native_signed_pdf_checks_actual_ha_user(
+    hass, hass_client_no_auth, hass_access_token, hass_read_only_user, monkeypatch, tmp_path
+):
+    from datetime import timedelta
+
+    from homeassistant.components.http.auth import async_sign_path
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "http", {})
+    pdf = b"%PDF-1.7 synthetic"
+    entry = SimpleNamespace(entry_id="entry", data={iv.CONF_SUPPLY: "hash"})
+    coordinator = SimpleNamespace(config_entry=entry, async_download_bill=AsyncMock(return_value=pdf))
+    monkeypatch.setattr(iv, "_coordinator", lambda hass, entry_id: coordinator if entry_id == "entry" else None)
+    monkeypatch.setattr(iv, "_bills", lambda coordinator: {"123": object()})
+    monkeypatch.setattr(iv, "_nas", AsyncMock(return_value=None))
+    monkeypatch.setattr(iv, "_target", AsyncMock(return_value=tmp_path / "not-present.pdf"))
+    hass.http.register_view(iv.InvoicePDFView(hass))
+    refresh = hass.auth.async_validate_access_token(hass_access_token)
+    readonly_refresh = await hass.auth.async_create_refresh_token(hass_read_only_user, "https://example.invalid")
+    path = "/api/plenitude/invoice/entry/123?download=1"
+    signed = async_sign_path(hass, path, timedelta(seconds=120), refresh_token_id=refresh.id)
+    expired = async_sign_path(hass, path, timedelta(seconds=-1), refresh_token_id=refresh.id)
+    denied = async_sign_path(hass, path, timedelta(seconds=120), refresh_token_id=readonly_refresh.id)
+    client = await hass_client_no_auth()
+    assert (await client.get(path)).status == 401
+    assert (await client.get(expired)).status == 401
+    assert (await client.get(signed.replace("/123?", "/124?"))).status == 401
+    assert (await client.get(denied)).status == 403
+    coordinator.async_download_bill.assert_not_awaited()
+    response = await client.get(signed)
+    assert response.status == 200 and await response.read() == pdf
+    assert response.headers["Content-Disposition"] == 'attachment; filename="fattura-123.pdf"'
+    assert response.headers["Cache-Control"] == "private, no-store"

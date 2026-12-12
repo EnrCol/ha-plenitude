@@ -412,3 +412,5 @@ con quale servizio funziona l'integrazione.
 ## Storico fatture (fork EnrCol)
 
 La card `custom:plenitude-invoice-card` mostra le fatture raggruppate per anno di emissione, con totali e visualizzatore PDF.js locale. Il PDF richiede l’accesso in lettura al sensore dell’ultima bolletta della fornitura. Per una dashboard con pulsante di archiviazione separato, imposta `show_archive: false`.
+
+Dalla versione 0.6.2, l'integrazione usa un URL HA firmato temporaneo per il download PDF, con fallback blob interno e visualizzatore locale. [Note e collaudo](docs/mobile-pdf-beta.md).
