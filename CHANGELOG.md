@@ -30,7 +30,15 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
-## [0.6.2b1] - 2026-12-10
+## [0.7.0b1] - 2026-12-12
+
+- Card uguale nelle quattro integrazioni utenze: titolo "Bollette · <fornitore>", date GG/MM/AAAA, numero fattura visibile, pulsante "Archivia PDF mancanti", "1 fattura" al singolare, card presente in "Aggiungi card". La versione della card si aggiorna da sola.
+- Azione `download_invoices` uniforme: account e numero fattura facoltativi; la risposta indica PDF salvati, già presenti e non scaricati.
+- README: sezione "Ambito e manutenzione".
+- README: nota sul fork (funzioni aggiunte per il contratto luce). Documentazione, segnalazioni e link della card puntano a EnrCol/ha-plenitude. Il vecchio campo `entry_id` dell'azione funziona ancora.
+- Login più robusto: il rate limit di Gigya non viene più scambiato per password errata, timeout su ogni richiesta, chiusura della sessione del portale alla rimozione, nessun nuovo tentativo che amplifica il rate limit.
+
+## [0.6.2] - 2026-12-12
 
 - Mobile PDF download: short-lived signed HA URL, internal blob fallback, local viewer.
 

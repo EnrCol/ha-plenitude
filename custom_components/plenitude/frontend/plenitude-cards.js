@@ -26,7 +26,7 @@
  * and hand-drawn SVG. Text that comes from outside (category names) is always set with textContent.
  */
 
-const CARD_VERSION = "0.6.2b1";
+const CARD_VERSION = "0.7.0b1";
 
 // ------------------------------------------------------------------------------------------- language
 
