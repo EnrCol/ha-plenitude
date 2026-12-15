@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from homeassistant.core import HomeAssistant
 
-from custom_components.plenitude.api import ROME
+from custom_components.plenitude.api import ROME, PlenitudeAuthError
 from custom_components.plenitude.const import RETRY_INTERVALS, UPDATE_INTERVAL
 
-from .conftest import KWH_PER_HOUR, FakePortal
+from .conftest import KWH_PER_HOUR, FakeClient, FakePortal
 from .test_bills import ANSWER
 from .test_sync import days, sensor, setup
 
@@ -44,6 +45,29 @@ async def test_sooner_retries_then_back_to_normal(
     assert coordinator.last_update_success
     assert coordinator.update_interval == UPDATE_INTERVAL
     assert sensor(hass, "ultimo_giorno").state == "2026-11-21"
+
+
+async def test_rate_limited_sync_defers_the_invoice_request(
+    recorder_mock, hass: HomeAssistant, freezer, fake_client: FakePortal
+) -> None:
+    freezer.move_to(datetime(2026, 11, 22, 12, tzinfo=ROME))
+    fake_client.days = days(date(2026, 11, 10), date(2026, 11, 20))
+    entry = await setup(hass, {"price_mode": "none"})
+    coordinator = entry.runtime_data
+    requests = fake_client.bills_requests
+
+    freezer.move_to(datetime(2026, 11, 23, 12, tzinfo=ROME))
+    fake_client.expire_next = 1
+    with patch.object(FakeClient, "open_portal_session", side_effect=PlenitudeAuthError(403048, "Rate limited")):
+        await coordinator.async_refresh()
+
+    assert not coordinator.last_update_success
+    assert coordinator.update_interval == RETRY_INTERVALS[0]
+    assert fake_client.bills_requests == requests
+
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert fake_client.bills_requests == requests + 1
 
 
 async def test_stored_data_after_a_reload_with_the_customer_area_down(

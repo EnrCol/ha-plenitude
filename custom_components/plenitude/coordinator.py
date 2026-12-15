@@ -145,12 +145,20 @@ async def async_close_login(hass: HomeAssistant, entry_id: str) -> None:
     store = session_store(hass, entry_id)
     state = await store.async_load() or {}
     if (state.get("session") or {}).get("login_token"):
+        # The portal session is closed too, as the web app does: its logout needs the customer code, which is in the
+        # stored supply. Without it (an entry that never found its supply) only the Gigya login is closed.
+        supply = state.get("supply") or {}
+        account = (
+            Account(client_code=supply["client_code"], account_code=supply["account_code"])
+            if supply.get("client_code") and supply.get("account_code")
+            else None
+        )
         session = async_create_clientsession(hass, auto_cleanup=False, cookie_jar=aiohttp.CookieJar())
         try:
             client = PlenitudeClient(session)
             client.import_state(state["session"])
             async with asyncio.timeout(30):
-                await client.logout()
+                await client.logout(account)
         except (TimeoutError, aiohttp.ClientError, PlenitudeError) as err:
             _LOGGER.debug("Logout of the removed entry failed: %s", safe_error(err))
         finally:
@@ -354,15 +362,18 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
                 self._state["login_at"] = dt_util.utcnow().isoformat()
                 _LOGGER.debug("New login with the password")
         except PlenitudeAuthError as err:
-            # Gigya codes 401xxx and 403xxx: credentials refused, CAPTCHA, locked account. Asking the user is
-            # the only way out; anything else (5xxxxx) is temporary.
+            # Credentials refused, CAPTCHA, locked account, account pending verification: asking the user is the only
+            # way out. The rate limit (403048: too many requests, not a wrong password) and anything else (5xxxxx)
+            # are temporary.
             placeholders = {"error": safe_error(err)}
-            if err.code // 1000 in (401, 403):
+            if err.needs_user:
                 raise ConfigEntryAuthFailed(
                     translation_domain=DOMAIN, translation_key="login_refused", translation_placeholders=placeholders
                 ) from err
             raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="login_failed", translation_placeholders=placeholders
+                translation_domain=DOMAIN,
+                translation_key="login_rate_limited" if err.rate_limited else "login_failed",
+                translation_placeholders=placeholders,
             ) from err
         await self._save()
 
@@ -582,7 +593,7 @@ class PlenitudeCoordinator(DataUpdateCoordinator[PlenitudeData]):
         self._failures += 1
         self.update_interval = delay
         _LOGGER.warning("Plenitude: sync failed (%s), next attempt in %d minutes", failure, delay.total_seconds() // 60)
-        if self.commodity == COMMODITY_POWER:
+        if self.commodity == COMMODITY_POWER and failure.translation_key != "login_rate_limited":
             await self._update_bills()
         if self.data is not None:
             raise failure

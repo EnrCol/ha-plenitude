@@ -36,6 +36,10 @@ PORTAL_BASE = f"https://{PORTAL_HOST}"
 SERVICE_BASE = f"{PORTAL_BASE}/serviceDAp"
 PAGE_URL = f"{PORTAL_BASE}/my-eni"
 ROME = ZoneInfo("Europe/Rome")
+# Every request to Gigya and to the portal: without it aiohttp waits up to 5 minutes, and the sessions of Home
+# Assistant set no timeout. A request left hanging by the portal's firewall would hold the update (and the
+# configuration, where the login makes four requests in a row) for that long. The callers already handle TimeoutError.
+REQUEST_TIMEOUT = aiohttp.ClientTimeout(total=60, sock_connect=15)
 # Browser identity: the client presents itself as a current Firefox, coherent with the headers it sends (Firefox
 # has no client hints, Chrome has). It starts from the Firefox of 2026-11-22 and advances one major version every
 # 30 days: Firefox ships one about every four weeks, so the version stays close to the current release without
@@ -80,16 +84,32 @@ class PlenitudeError(Exception):
     """Generic error talking to the Plenitude customer area."""
 
 
-class PlenitudeAuthError(PlenitudeError):
-    """Gigya refused the login: wrong credentials, CAPTCHA required, locked account...
+# Gigya (SAP Customer Data Cloud) error code of "API rate limit exceeded": too many requests, not refused credentials.
+GIGYA_RATE_LIMIT = 403048
 
-    In Home Assistant this must start a re-authentication flow: retrying will not help.
+
+class PlenitudeAuthError(PlenitudeError):
+    """Gigya refused the login: wrong credentials, CAPTCHA required, locked account, too many requests...
+
+    In Home Assistant the errors that only the user can solve (``needs_user``) start a re-authentication flow;
+    the others (the rate limit, server errors) pass by themselves.
     """
 
     def __init__(self, code: int, message: str, details: str = "") -> None:
         text = f"Gigya error {code}: {message}"
         super().__init__(f"{text} ({details})" if details else text)
         self.code = code
+
+    @property
+    def rate_limited(self) -> bool:
+        """Too many requests: the credentials may be right, trying again later is the cure."""
+        return self.code == GIGYA_RATE_LIMIT
+
+    @property
+    def needs_user(self) -> bool:
+        """Only the user can solve it: 401xxx and 403xxx (credentials refused, CAPTCHA, account disabled or locked),
+        except the rate limit, and 206xxx (account pending registration or verification)."""
+        return not self.rate_limited and self.code // 1000 in (206, 401, 403)
 
 
 class PlenitudeBadRequest(PlenitudeError):
@@ -401,7 +421,9 @@ class PlenitudeClient:
     async def _gigya(self, method: str, data: dict[str, str]) -> dict[str, Any]:
         payload = {"APIKey": GIGYA_API_KEY, "sdk": "js_latest", "pageURL": PAGE_URL, "format": "json", **data}
         headers = self._headers(SAME_SITE, "POST")
-        async with self._session.post(f"{GIGYA_BASE}/{method}", data=payload, headers=headers) as resp:
+        async with self._session.post(
+            f"{GIGYA_BASE}/{method}", data=payload, headers=headers, timeout=REQUEST_TIMEOUT
+        ) as resp:
             text = await resp.text()
             _trace(resp)  # never the body: it contains the tokens
         try:
@@ -426,7 +448,13 @@ class PlenitudeClient:
         query = {**(params or {}), "logHash": self._log_hash(), "channel": "PORTAL"}
         headers = self._headers(SAME_ORIGIN, method)
         async with self._session.request(
-            method, f"{SERVICE_BASE}{path}", params=query, json=body, headers=headers, allow_redirects=False
+            method,
+            f"{SERVICE_BASE}{path}",
+            params=query,
+            json=body,
+            headers=headers,
+            allow_redirects=False,
+            timeout=REQUEST_TIMEOUT,
         ) as resp:
             self._fix_cookie_paths()
             failed = resp.status >= 300 or (
@@ -493,7 +521,7 @@ class PlenitudeClient:
         """Full login with the credentials. Returns the lifetimes observed (seconds)."""
         _LOGGER.debug("Signing in as %s", user_agent())
         # Landing page: the F5 application firewall sets its TS* cookies here.
-        async with self._session.get(PAGE_URL, headers=self._page_headers()) as resp:
+        async with self._session.get(PAGE_URL, headers=self._page_headers(), timeout=REQUEST_TIMEOUT) as resp:
             _trace(resp)
             resp.raise_for_status()
         # Gigya bootstrap: device cookies (gmid, ucid) used by Gigya's risk assessment.
@@ -501,6 +529,7 @@ class PlenitudeClient:
             f"{GIGYA_BASE}/accounts.webSdkBootstrap",
             params={"apiKey": GIGYA_API_KEY, "pageURL": PAGE_URL, "sdk": "js_latest", "format": "json"},
             headers=self._headers(SAME_SITE),
+            timeout=REQUEST_TIMEOUT,
         ) as resp:
             _trace(resp)
             await resp.text()
@@ -538,6 +567,8 @@ class PlenitudeClient:
         try:
             result = await self._gigya("accounts.getJWT", {"login_token": self.login_token, "authMode": "cookie"})
         except PlenitudeAuthError as err:
+            if not err.needs_user:
+                raise
             raise PlenitudeSessionExpired(str(err)) from err
         self._last_jwt = result["id_token"]
         return token_lifetime(self._last_jwt)
@@ -549,6 +580,7 @@ class PlenitudeClient:
             f"{SERVICE_BASE}/api/c360/getJwe",
             params={"channel": "PORTAL", "logHash": self._log_hash()},
             headers=self._headers(SAME_ORIGIN, extra={"JWT": self._last_jwt, "Referer": PAGE_URL}),
+            timeout=REQUEST_TIMEOUT,
         ) as resp:
             debug = resp.status >= 400 and _LOGGER.isEnabledFor(logging.DEBUG)
             _trace(resp, await resp.text(errors="replace") if debug else None)
@@ -583,6 +615,7 @@ class PlenitudeClient:
                     json={"logHash": log_hash, "codiceCliente": account.client_code},
                     headers=self._headers(SAME_ORIGIN, "POST", extra),
                     allow_redirects=False,
+                    timeout=REQUEST_TIMEOUT,
                 ) as resp:
                     _trace(resp)
                     await resp.read()

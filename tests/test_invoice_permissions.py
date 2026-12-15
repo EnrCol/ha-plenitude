@@ -111,3 +111,23 @@ async def test_native_signed_pdf_checks_actual_ha_user(
     assert response.status == 200 and await response.read() == pdf
     assert response.headers["Content-Disposition"] == 'attachment; filename="fattura-123.pdf"'
     assert response.headers["Cache-Control"] == "private, no-store"
+
+
+async def test_archive_uniform_fields(scope, monkeypatch):
+    """Same fields as the other utility integrations: config_entry_id and invoice_number, both optional."""
+    _coordinator, _, user = scope
+    hass = SimpleNamespace(
+        http=MagicMock(),
+        services=MagicMock(),
+        auth=SimpleNamespace(async_get_user=AsyncMock(return_value=user)),
+        config_entries=SimpleNamespace(async_loaded_entries=lambda domain: [_coordinator.config_entry]),
+    )
+    monkeypatch.setattr(iv, "_nas", AsyncMock(return_value=None))
+    iv.async_register_invoices(hass)
+    handler = hass.services.async_register.call_args.args[2]
+    for data in ({"config_entry_id": "supply-a"}, {}):
+        call = SimpleNamespace(data=data, context=SimpleNamespace(user_id=None))
+        assert await handler(call) == {"saved": 0, "present": 0, "failed": 0}
+    call = SimpleNamespace(data={"invoice_number": "123"}, context=SimpleNamespace(user_id=None))
+    with pytest.raises(iv.HomeAssistantError):
+        await handler(call)

@@ -1,10 +1,21 @@
 download_invoices:
   name: Archive missing invoice PDFs
-  description: Saves the invoices that have a PDF and skips valid copies already archived.
+  description: >
+    Saves the bills that have a PDF and skips valid copies already archived: to the NAS archive
+    when configured, otherwise to the private folder of Home Assistant. Returns the count of PDFs
+    saved, already present and not downloaded.
   fields:
-    entry_id:
+    config_entry_id:
       name: Plenitude supply
-      description: Home Assistant configuration entry ID of the Plenitude electricity supply.
-      required: true
+      description: Electricity supply to use. Leave empty for every electricity supply.
+      required: false
+      selector:
+        config_entry:
+          integration: plenitude
+    invoice_number:
+      name: Invoice number
+      description: Number of a single bill. Leave empty for every missing one.
+      required: false
+      example: "400012345678"
       selector:
         text:

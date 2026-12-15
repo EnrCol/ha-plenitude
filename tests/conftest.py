@@ -52,6 +52,7 @@ class FakePortal:
     day_requests: list[date] = field(default_factory=list)
     logins: int = 0
     logouts: int = 0
+    logout_accounts: list = field(default_factory=list)  # the Account given to each logout (None: Gigya only)
     refused: set[date] = field(default_factory=set)
     refused_months: set[tuple[int, int]] = field(default_factory=set)
     account_requests: int = 0
@@ -86,6 +87,7 @@ class FakeClient:
 
     async def logout(self, account=None) -> None:
         self.portal.logouts += 1
+        self.portal.logout_accounts.append(account)
 
     def export_state(self) -> dict:
         return {}
