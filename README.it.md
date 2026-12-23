@@ -285,8 +285,8 @@ Consumo e costo dall'inizio del periodo di fatturazione in corso all'ultimo gior
 - la ripartizione per fascia;
 - l'avanzamento del periodo;
 - la composizione del costo: energia, poi ogni costo che hai inserito, poi ogni percentuale;
-- una stima a fine periodo (media dei giorni con dati × durata del periodo, più i costi periodici dell'intero
-  periodo);
+- in evidenza, una stima di fine periodo: i giorni misurati, più quelli mancanti alla media degli ultimi 21 giorni con
+  dati e al prezzo dell'ultimo mese, più i costi periodici dell'intero periodo;
 - le colonne giorno per giorno.
 
 Con le frecce vedi i periodi passati, da confrontare con le bollette.

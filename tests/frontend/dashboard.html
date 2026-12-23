@@ -6,7 +6,7 @@
 
   for t in light dark; do for l in it en; do
     TZ=Europe/Rome "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
-      --force-device-scale-factor=2 --hide-scrollbars --window-size=1100,880 --virtual-time-budget=8000 \
+      --force-device-scale-factor=2 --hide-scrollbars --window-size=1100,970 --virtual-time-budget=8000 \
       --screenshot="docs/images/dashboard-$t-$l.png" "file://$PWD/tests/frontend/dashboard.html?theme=$t&lang=$l"
   done; done
 -->
