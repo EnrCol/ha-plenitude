@@ -287,8 +287,8 @@ Consumption and cost from the start of the current billing period to the last da
 - the split by band;
 - the progress through the period;
 - the cost breakdown: energy, then every cost you entered, then every percentage;
-- an estimate at the end of the period (average of the days with data × length of the period, plus the periodic
-  costs of the whole period);
+- in evidence, an estimate at the end of the period: the days measured, plus the days to come at the average of the
+  last 21 days with data and at the price of the latest month, plus the periodic costs of the whole period;
 - the columns day by day.
 
 Use the arrows to see past periods and compare them with your bills.

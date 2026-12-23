@@ -26,7 +26,7 @@
  * and hand-drawn SVG. Text that comes from outside (category names) is always set with textContent.
  */
 
-const CARD_VERSION = "0.7.0b1";
+const CARD_VERSION = "0.7.0b2";
 
 // ------------------------------------------------------------------------------------------- language
 
@@ -86,8 +86,8 @@ const STRINGS = {
     period_label: "Periodo",
     so_far: "finora",
     day_of: "giorno {x} di {n}",
-    estimate: "Stima a fine periodo",
-    estimate_note: "media dei giorni con dati × durata del periodo",
+    estimate: "Stima di fine periodo · {day}",
+    estimate_note: "i giorni mancanti contano {x} al giorno, la media degli ultimi {n} giorni con dati",
     choose_start: "Scegli nelle impostazioni della card il primo giorno di un periodo di fatturazione.",
     cost_note:
       "Il costo è kWh × (prezzo della fascia + costi per kWh), più i costi periodici (mensili, bimestrali, annuali, €/kW al mese) per intero, come impostati nell'integrazione: quelli di tutto il periodo, anche se non è finito. Le percentuali (per esempio l'IVA) si applicano a tutto, tranne ai costi esclusi. È una stima: la bolletta può contenere anche conguagli e letture stimate.",
@@ -180,8 +180,8 @@ const STRINGS = {
     period_label: "Period",
     so_far: "so far",
     day_of: "day {x} of {n}",
-    estimate: "Estimate at the end of the period",
-    estimate_note: "average of the days with data × length of the period",
+    estimate: "Estimate at the end of the period · {day}",
+    estimate_note: "the days to come count {x} a day, the average of the last {n} days with data",
     choose_start: "Choose the first day of a billing period in the card settings.",
     cost_note:
       "The cost is kWh × (price of the band + costs per kWh), plus the periodic costs (monthly, two-monthly, yearly, per kW per month) in full, as set in the integration: those of the whole period, also while it is not over. The percentages (VAT, for example) apply to everything but the costs excluded from them. It is an estimate: the bill may also contain adjustments and estimated readings.",
@@ -408,10 +408,12 @@ const fmt = (lang) => {
   const locale = lang === "it" ? "it-IT" : "en-GB";
   const number = (max) => new Intl.NumberFormat(locale, { maximumFractionDigits: max, minimumFractionDigits: 0 });
   const euro = new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" });
+  const euroRound = new Intl.NumberFormat(locale, { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
   const date = (value, options) => new Intl.DateTimeFormat(locale, options).format(value);
   return {
     kwh: (v) => `${number(v < 1 ? 3 : v < 10 ? 2 : v < 100 ? 1 : 0).format(v)} kWh`,
     eur: (v) => euro.format(v),
+    eurRound: (v) => euroRound.format(v), // a forecast: cents would be false precision
     number: (v) => number(3).format(v),
     percent: (v) => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 4 }).format(v / 100),
     tick: (v, unit) => (unit === "eur" ? euro.format(v).replace(/[,.]00(?=\D|$)/, "") : number(v < 10 ? 1 : 0).format(v)),
@@ -801,6 +803,14 @@ const STYLE = `
   .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 10px 0; }
   .tile .label { color: var(--secondary-text-color); font-size: 0.85rem; }
   .tile .value { font-size: 1.7rem; font-weight: 600; color: var(--primary-text-color); }
+  .tile.forecast {
+    grid-column: 1 / -1; padding: 10px 14px; border-radius: 10px; border-left: 4px solid var(--primary-color);
+    background: rgba(var(--rgb-primary-color, 3, 169, 244), 0.12);
+  }
+  .tile.forecast .label { color: var(--primary-text-color); font-weight: 500; }
+  .tile.forecast .value { font-size: 2.2rem; line-height: 1.25; }
+  .tile.forecast .value small { font-size: 1.1rem; font-weight: 500; color: var(--secondary-text-color); margin-left: 6px; white-space: nowrap; }
+  .tile.forecast .note { margin: 2px 0 0; }
   .meter { height: 8px; border-radius: 4px; background: var(--divider-color); overflow: hidden; margin: 6px 0 2px; }
   .meter div { height: 100%; background: var(--primary-color); border-radius: 4px; }
   .segbar { display: flex; gap: 2px; height: 8px; margin: 10px 0 6px; }
@@ -1280,6 +1290,41 @@ function fillBillingGaps(entry, changes, supplemental, range, config, today, isC
   return { changes: { ...changes, ...series }, distributorDays, localDays, lastSupplemented };
 }
 
+const FORECAST_DAYS = 21; // three whole weeks: every weekday counts the same
+
+/**
+ * Forecast of a billing period in progress: what is measured, plus the days still to come at the average of the last
+ * ``FORECAST_DAYS`` days with data. An average of the whole period would keep weighing a season, or a solar system
+ * that has stopped, that the days to come no longer have. ``before`` is the consumption of the days before the
+ * period, for the first three weeks. A day without data between two measured ones counts as the average of the period.
+ *
+ * The days to come cost as much per kWh as the recent days of the latest month with data: an indexed price changes
+ * every month. ``usageEur`` is null without a complete cost of the measured days. Periodic costs are not included.
+ */
+function forecastUsage(energy, costs, usageEur, buckets, before = []) {
+  const measured = energy.flatMap((value, i) => (Number.isFinite(value) ? [i] : []));
+  if (!measured.length) return null;
+  const last = measured[measured.length - 1];
+  const recent = [...before.filter(Number.isFinite), ...measured.map((i) => energy[i])].slice(-FORECAST_DAYS);
+  const perDay = sumValues(recent) / recent.length;
+  const gaps = last + 1 - measured.length;
+  const coming = energy.length - last - 1;
+  const kwhSoFar = sumValues(energy);
+  const kwh = kwhSoFar * (1 + gaps / measured.length) + perDay * coming;
+  const result = { kwh, usageEur: null, perDay, days: recent.length };
+  if (usageEur === null || usageEur === undefined) return result;
+
+  const month = billingMonth(new Date(buckets[last].start));
+  const priced = measured.slice(-FORECAST_DAYS).filter((i) => billingMonth(new Date(buckets[i].start)) === month);
+  const pricedKwh = sumValues(priced.map((i) => energy[i]));
+  const price = pricedKwh > 0
+    ? sumValues(priced.map((i) => costs[i])) / pricedKwh
+    : kwhSoFar > 0 ? usageEur / kwhSoFar : null;
+  if (price === null && perDay * coming > 0) return result;
+  result.usageEur = usageEur * (1 + gaps / measured.length) + perDay * coming * (price ?? 0);
+  return result;
+}
+
 function confirmedPeriod(config, period) {
   return config.invoice_periods?.find(({ start, end }) =>
     parseDay(start).getTime() === period.start.getTime() && addDays(parseDay(end), 1).getTime() === period.end.getTime()
@@ -1375,12 +1420,16 @@ class PlenitudeBillingCard extends PlenitudeBase {
     const { distributor, local_import: localImport } = this._config;
     const ids = [...Object.values(distributor || {}), isCurrent ? localImport : null]
       .filter((id) => typeof id === "string" && id);
-    const [changes, supplemental] = await Promise.all([
+    const beforeStart = addDays(period.start, -FORECAST_DAYS);
+    const before = { start: beforeStart, end: period.start, stat: "day", buckets: dayBuckets(beforeStart, period.start) };
+    const [changes, supplemental, previous] = await Promise.all([
       getChanges(this._hass, entry, range),
       ids.length ? fetchChanges(this._hass, [...new Set(ids)], range).catch(() => null) : {},
+      isCurrent ? getChanges(this._hass, entry, before).catch(() => null) : null,
     ]);
     const filled = fillBillingGaps(entry, changes, supplemental || {}, range, this._config, today, isCurrent);
-    return { period, range, ...filled, isCurrent, supplementalError: supplemental === null };
+    const energyBefore = previous?.[entry.statistics.consumo] || [];
+    return { period, range, ...filled, isCurrent, energyBefore, supplementalError: supplemental === null };
   }
 
   _render() {
@@ -1405,7 +1454,7 @@ class PlenitudeBillingCard extends PlenitudeBase {
       this._shell([el("h2", { text: title }), el("p", { class: "note", text: tr(lang, "choose_start") })]);
       return;
     }
-    const { period, range, changes, isCurrent, distributorDays, localDays, lastSupplemented, supplementalError } = this._data;
+    const { period, range, changes, isCurrent, energyBefore, distributorDays, localDays, lastSupplemented, supplementalError } = this._data;
     const s = entry.statistics;
     const kwhDaily = changes[s.consumo];
     const sum = sumValues;
@@ -1443,11 +1492,26 @@ class PlenitudeBillingCard extends PlenitudeBase {
       el("button", { title: tr(lang, "next"), "aria-label": tr(lang, "next"), disabled: this._offset >= 0, onclick: () => { this._offset += 1; this._load(); }, text: "›" }),
     ]);
 
+    const forecast = isCurrent && dataDays >= 3 && dataDays < periodDays
+      ? forecastUsage(kwhDaily, usage?.values, usageEur, range.buckets, energyBefore)
+      : null;
+    const forecastEur = forecast && forecast.usageEur !== null ? forecast.usageEur + fixedPeriod : null;
+    const soFar = isCurrent ? ` ${tr(lang, "so_far")}` : "";
+
     const tiles = el("div", { class: "tiles" }, [
-      el("div", { class: "tile" }, [el("div", { class: "label", text: `${tr(lang, "consumption")}${isCurrent ? ` ${tr(lang, "so_far")}` : ""}` }), el("div", { class: "value", text: dataDays ? f.kwh(kwh) : "–" })]),
+      forecast
+        ? el("div", { class: "tile forecast" }, [
+            el("div", { class: "label", text: tr(lang, "estimate", { day: f.dayMonth(last) }) }),
+            el("div", { class: "value" }, forecastEur !== null
+              ? [`≈ ${f.eurRound(forecastEur)}`, el("small", { text: `≈ ${f.kwh(forecast.kwh)}` })]
+              : [`≈ ${f.kwh(forecast.kwh)}`]),
+            el("div", { class: "note", text: tr(lang, "estimate_note", { x: f.kwh(forecast.perDay), n: forecast.days }) }),
+          ])
+        : null,
+      el("div", { class: "tile" }, [el("div", { class: "label", text: `${tr(lang, "consumption")}${soFar}` }), el("div", { class: "value", text: dataDays ? f.kwh(kwh) : "–" })]),
       invoice !== null || eur !== null
         ? el("div", { class: "tile" }, [
-            el("div", { class: "label", text: invoice === null ? tr(lang, "billing_estimate") : tr(lang, "billed_amount") }),
+            el("div", { class: "label", text: invoice === null ? `${tr(lang, "billing_estimate")}${soFar}` : tr(lang, "billed_amount") }),
             el("div", { class: "value", text: f.eur(invoice ?? eur) }),
           ])
         : null,
@@ -1492,17 +1556,6 @@ class PlenitudeBillingCard extends PlenitudeBase {
       const meter = el("div", { class: "meter", role: "progressbar", "aria-valuemin": 0, "aria-valuemax": periodDays, "aria-valuenow": reached });
       meter.append(el("div", { style: `width:${(100 * reached) / periodDays}%` }));
       children.push(meter);
-      if (dataDays >= 3 && dataDays < periodDays) {
-        const projectedKwh = (kwh / dataDays) * periodDays;
-        const projectedEur = usageEur !== null ? (usageEur / dataDays) * periodDays + fixedPeriod : null;
-        children.push(
-          el("p", { class: "note" }, [
-            `${tr(lang, "estimate")}: `,
-            el("b", { text: `≈ ${f.kwh(projectedKwh)}${projectedEur !== null ? ` · ≈ ${f.eur(projectedEur)}` : ""}` }),
-            ` (${tr(lang, "estimate_note")})`,
-          ]),
-        );
-      }
     }
 
     // The recorder stores the historical cost across all bands.

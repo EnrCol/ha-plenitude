@@ -30,6 +30,11 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
+## [0.7.0b2] - 2026-12-23
+
+- Card della bolletta in corso: la stima di fine periodo è in evidenza in alto, con importo e kWh, e "Costo stimato" diventa "Costo stimato finora".
+- Stima di fine periodo più aderente: i giorni mancanti contano la media degli ultimi 21 giorni con dati, non più quella di tutto il periodo, e il prezzo per kWh dell'ultimo mese con dati. Così la stima segue il cambio di stagione o un fotovoltaico fermo. Un giorno senza dati in mezzo al periodo conta come la media del periodo.
+
 ## [0.7.0b1] - 2026-12-12
 
 - Card uguale nelle quattro integrazioni utenze: titolo "Bollette · <fornitore>", date GG/MM/AAAA, numero fattura visibile, pulsante "Archivia PDF mancanti", "1 fattura" al singolare, card presente in "Aggiungi card". La versione della card si aggiorna da sola.

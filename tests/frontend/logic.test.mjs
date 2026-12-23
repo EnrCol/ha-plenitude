@@ -142,6 +142,54 @@ test("billing period: the periodic costs of all its months, also before it is ov
   assert.equal(billingFixed({ ...entry, prices: null }, current, 2), 0);
 });
 
+// ------------------------------------------------------------------- forecast at the end of the period
+
+const { forecastUsage, dayBuckets } = sandbox;
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+/** November and December 2026 (61 days): ``measured`` first, then the days still to come. */
+const novDec = dayBuckets(day(2026, 11, 1), day(2027, 1, 1));
+const upTo = (measured) => novDec.map((_, i) => measured[i] ?? null);
+
+test("forecast: the days to come follow the last three weeks, not the whole period", () => {
+  // The first 10 days take 2 kWh (a solar system still working), then 30 kWh a day.
+  const measured = Array.from({ length: 50 }, (_, i) => (i < 10 ? 2 : 30));
+  const forecast = forecastUsage(upTo(measured), upTo(measured.map((v) => v * 0.4)), 1220 * 0.4, novDec);
+  near(forecast.perDay, 30);
+  assert.equal(forecast.days, 21);
+  near(forecast.kwh, 1220 + 11 * 30); // the average of the period would have given 1488
+  near(forecast.usageEur, (1220 + 11 * 30) * 0.4);
+});
+
+test("forecast: the days to come cost as the latest month with data", () => {
+  const measured = Array(40).fill(10); // 30 days of November at 0.50, 10 of December at 0.40
+  const costs = measured.map((v, i) => v * (i < 30 ? 0.5 : 0.4));
+  const forecast = forecastUsage(upTo(measured), upTo(costs), 190, novDec);
+  near(forecast.kwh, 610);
+  near(forecast.usageEur, 190 + 21 * 10 * 0.4);
+});
+
+test("forecast: the days before the period complete the three weeks at its start", () => {
+  const forecast = forecastUsage(upTo([20, 20, 20]), upTo([8, 8, 8]), 24, novDec, [99, null, ...Array(20).fill(10)]);
+  assert.equal(forecast.days, 21); // 3 days of the period and 18 before it: not the 99, not the day without data
+  near(forecast.perDay, (3 * 20 + 18 * 10) / 21);
+  near(forecast.usageEur, 24 + 58 * forecast.perDay * 0.4);
+});
+
+test("forecast: a day without data in the middle counts as the average of the period", () => {
+  const measured = [10, 10, null, 10, 10];
+  const forecast = forecastUsage(upTo(measured), upTo([4, 4, null, 4, 4]), 16, novDec);
+  near(forecast.kwh, 610);
+  near(forecast.usageEur, 244);
+});
+
+test("forecast: consumption only without a complete cost, nothing without data", () => {
+  const forecast = forecastUsage(upTo([10, 10, 10]), undefined, null, novDec);
+  near(forecast.kwh, 610);
+  assert.equal(forecast.usageEur, null);
+  assert.equal(forecastUsage(upTo([]), undefined, null, novDec), null);
+  near(forecastUsage(upTo([0, 0, 0]), upTo([0, 0, 0]), 0, novDec).usageEur, 0); // everything from the solar system
+});
+
 test("costs per kWh are added to the price of every band in euro", () => {
   const entry = {
     statistics: { consumo: "c", f1: "a", f2: "b", f3: "d", costo: "e" },
