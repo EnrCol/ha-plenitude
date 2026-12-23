@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.components.recorder.models import StatisticMeanType
+from homeassistant.components.recorder.statistics import async_add_external_statistics
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
 
 from custom_components.plenitude.api import PlenitudeAuthError, PlenitudeSessionExpired, Supply
 from custom_components.plenitude.bands import PRICE_MODE
 from custom_components.plenitude.config_flow import _usable_supplies
-from custom_components.plenitude.const import COMMODITY_POWER, CONF_COMMODITY, CONF_SUPPLY, DOMAIN, supply_key
+from custom_components.plenitude.const import (
+    COMMODITY_POWER,
+    CONF_COMMODITY,
+    CONF_SOLAR_PRODUCTION,
+    CONF_SUPPLY,
+    DOMAIN,
+    supply_key,
+)
 
 from .conftest import POD, FakeClient, FakePortal
 
@@ -143,6 +154,55 @@ async def test_price_options(hass: HomeAssistant) -> None:
     result = await hass.config_entries.options.async_init(entry.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], {PRICE_MODE: "single"})
     assert suggested(result, "price") == "0,29"
+
+
+async def test_solar_production_option(hass: HomeAssistant) -> None:
+    """The production of the solar system: any energy statistic, kept with every kind of price, dropped when cleared."""
+    for statistic_id, unit, unit_class in (("meter:solar", "kWh", "energy"), ("meter:gas", "m³", "volume")):
+        async_add_external_statistics(
+            hass,
+            {
+                "mean_type": StatisticMeanType.NONE,
+                "has_sum": True,
+                "name": None,
+                "source": "meter",
+                "statistic_id": statistic_id,
+                "unit_class": unit_class,
+                "unit_of_measurement": unit,
+            },
+            [{"start": datetime(2026, 11, 1, 10, tzinfo=UTC), "state": 1.0, "sum": 1.0}],
+        )
+    await async_wait_recording_done(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=supply_key(POD),
+        data={**CREDENTIALS, CONF_SUPPLY: supply_key(POD)},
+        options={PRICE_MODE: "none"},
+    )
+    entry.add_to_hass(hass)
+    options = hass.config_entries.options
+
+    result = await options.async_init(entry.entry_id)
+    for wrong in ("meter:gas", "sensor.missing"):
+        result = await options.async_configure(result["flow_id"], {PRICE_MODE: "single", CONF_SOLAR_PRODUCTION: wrong})
+        assert result["step_id"] == "init"
+        assert result["errors"] == {CONF_SOLAR_PRODUCTION: "solar_not_energy"}
+        assert suggested(result, CONF_SOLAR_PRODUCTION) == wrong  # still there to be corrected
+    result = await options.async_configure(
+        result["flow_id"], {PRICE_MODE: "single", CONF_SOLAR_PRODUCTION: "meter:solar"}
+    )
+    assert result["step_id"] == "prices"
+    await options.async_configure(result["flow_id"], {"price": "0,29"})
+    assert entry.options == {PRICE_MODE: "single", "price": 0.29, CONF_SOLAR_PRODUCTION: "meter:solar"}
+
+    result = await options.async_init(entry.entry_id)
+    assert suggested(result, CONF_SOLAR_PRODUCTION) == "meter:solar"
+    await options.async_configure(result["flow_id"], {PRICE_MODE: "none", CONF_SOLAR_PRODUCTION: "meter:solar"})
+    assert entry.options == {PRICE_MODE: "none", CONF_SOLAR_PRODUCTION: "meter:solar"}
+
+    result = await options.async_init(entry.entry_id)
+    await options.async_configure(result["flow_id"], {PRICE_MODE: "none"})
+    assert entry.options == {PRICE_MODE: "none"}
 
 
 def cost_entry(hass: HomeAssistant) -> MockConfigEntry:

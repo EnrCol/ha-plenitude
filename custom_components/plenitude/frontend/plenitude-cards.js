@@ -26,7 +26,7 @@
  * and hand-drawn SVG. Text that comes from outside (category names) is always set with textContent.
  */
 
-const CARD_VERSION = "0.7.0b2";
+const CARD_VERSION = "0.8.0b1";
 
 // ------------------------------------------------------------------------------------------- language
 
@@ -88,6 +88,9 @@ const STRINGS = {
     day_of: "giorno {x} di {n}",
     estimate: "Stima di fine periodo · {day}",
     estimate_note: "i giorni mancanti contano {x} al giorno, la media degli ultimi {n} giorni con dati",
+    estimate_note_solar: "i giorni mancanti contano {x} al giorno, la media degli ultimi {n} giorni con il fotovoltaico attivo",
+    estimate_note_no_solar: "i giorni mancanti contano {x} al giorno, la media degli ultimi {n} giorni con il fotovoltaico fermo",
+    estimate_note_jump: "i giorni mancanti contano {x} al giorno, la media degli ultimi {n} giorni con dati, da quando il consumo è aumentato",
     choose_start: "Scegli nelle impostazioni della card il primo giorno di un periodo di fatturazione.",
     cost_note:
       "Il costo è kWh × (prezzo della fascia + costi per kWh), più i costi periodici (mensili, bimestrali, annuali, €/kW al mese) per intero, come impostati nell'integrazione: quelli di tutto il periodo, anche se non è finito. Le percentuali (per esempio l'IVA) si applicano a tutto, tranne ai costi esclusi. È una stima: la bolletta può contenere anche conguagli e letture stimate.",
@@ -182,6 +185,9 @@ const STRINGS = {
     day_of: "day {x} of {n}",
     estimate: "Estimate at the end of the period · {day}",
     estimate_note: "the days to come count {x} a day, the average of the last {n} days with data",
+    estimate_note_solar: "the days to come count {x} a day, the average of the last {n} days with the solar system working",
+    estimate_note_no_solar: "the days to come count {x} a day, the average of the last {n} days with the solar system stopped",
+    estimate_note_jump: "the days to come count {x} a day, the average of the last {n} days with data, since the consumption rose",
     choose_start: "Choose the first day of a billing period in the card settings.",
     cost_note:
       "The cost is kWh × (price of the band + costs per kWh), plus the periodic costs (monthly, two-monthly, yearly, per kW per month) in full, as set in the integration: those of the whole period, also while it is not over. The percentages (VAT, for example) apply to everything but the costs excluded from them. It is an estimate: the bill may also contain adjustments and estimated readings.",
@@ -548,6 +554,29 @@ async function fetchChanges(hass, ids, range) {
     }
   }
   return result;
+}
+
+/**
+ * Production of the solar system per bucket, ``null`` without one: the statistic chosen in the options of the
+ * integration, otherwise the solar sources of the Energy dashboard, summed. It only refines the forecast of the bill:
+ * an error is the same as no solar system.
+ */
+async function solarProduction(hass, entry, range) {
+  try {
+    let ids = [entry.solar_production];
+    if (!ids[0]) {
+      const prefs = await hass.callWS({ type: "energy/get_prefs" }); // an error when nobody has set the dashboard
+      ids = (prefs.energy_sources || []).filter((s) => s.type === "solar" && s.stat_energy_from).map((s) => s.stat_energy_from);
+    }
+    if (!ids.length) return null;
+    const changes = await fetchChanges(hass, [...new Set(ids)], range);
+    return range.buckets.map((_, i) => {
+      const values = Object.values(changes).map((c) => c[i]).filter(Number.isFinite);
+      return values.length ? sumValues(values) : null;
+    });
+  } catch (err) {
+    return null;
+  }
 }
 
 /**
@@ -1291,27 +1320,91 @@ function fillBillingGaps(entry, changes, supplemental, range, config, today, isC
 }
 
 const FORECAST_DAYS = 21; // three whole weeks: every weekday counts the same
+const LOOKBACK_DAYS = 42; // days before the period that are read: enough to see a change and what came before it
+const SOLAR_CHANGE_DAYS = 3; // a solar system has stopped, or started again, once it has lasted this many days
+const SOLAR_ACTIVE_SHARE = 0.02; // of its best day: below it, what the meter of a stopped inverter still counts
+const JUMP_DAYS = 5; // days on each side of a rise of the consumption
+const JUMP_MIN = 5; // size of the rise, in standard errors of the difference between the two averages
+const JUMP_MIN_ERROR = 0.3; // kWh: days that are all the same do not turn a small difference into a rise
+
+/**
+ * Where the solar system last stopped or started again, from its production per day: ``from`` is the first day of
+ * the current state (0 without a change), ``active`` the state. A state that lasts less than ``SOLAR_CHANGE_DAYS``
+ * days is an interruption, not a change. A day without a value keeps the state of the day before.
+ *
+ * ``null`` when the production says nothing: no value at all, or none any more from a system that was working (the
+ * sensor of a broken inverter is often unavailable, not zero).
+ */
+function solarState(production) {
+  const values = production.filter(Number.isFinite);
+  if (!values.length) return null;
+  const threshold = Math.max(...values) * SOLAR_ACTIVE_SHARE;
+  const runs = [];
+  let active = values[0] > threshold;
+  let silent = 0;
+  production.forEach((value, i) => {
+    silent = Number.isFinite(value) ? 0 : silent + 1;
+    if (!silent) active = value > threshold;
+    if (runs.length && runs[runs.length - 1].active === active) runs[runs.length - 1].size += 1;
+    else runs.push({ from: i, size: 1, active });
+  });
+  if (active && silent >= SOLAR_CHANGE_DAYS) return null;
+  let state = runs[0];
+  for (const run of runs) if (run.size >= SOLAR_CHANGE_DAYS && run.active !== state.active) state = run;
+  return { from: state.from, active: state.active };
+}
+
+/**
+ * First day of a higher consumption that has lasted at least ``JUMP_DAYS`` days, 0 without one: a solar system that
+ * has stopped, a heat pump that has started. ``days`` is the consumption per day, ``null`` without data. Only a rise
+ * counts: a fall is as often a holiday, and the days to come would then be forecast with the home empty.
+ */
+function consumptionRise(days) {
+  const known = days.flatMap((value, i) => (Number.isFinite(value) ? [i] : [])).slice(-LOOKBACK_DAYS);
+  const stats = (part) => {
+    const mean = sumValues(part) / part.length;
+    return { mean, error: sumValues(part.map((v) => (v - mean) ** 2)) / (part.length - 1) / part.length };
+  };
+  let best = { size: JUMP_MIN, from: 0 };
+  for (let i = JUMP_DAYS; i <= known.length - JUMP_DAYS; i += 1) {
+    const [before, after] = [known.slice(0, i), known.slice(i)].map((part) => stats(part.map((day) => days[day])));
+    const size = (after.mean - before.mean) / Math.max(Math.sqrt(before.error + after.error), JUMP_MIN_ERROR);
+    if (size >= best.size) best = { size, from: known[i] };
+  }
+  return best.from;
+}
 
 /**
  * Forecast of a billing period in progress: what is measured, plus the days still to come at the average of the last
- * ``FORECAST_DAYS`` days with data. An average of the whole period would keep weighing a season, or a solar system
- * that has stopped, that the days to come no longer have. ``before`` is the consumption of the days before the
- * period, for the first three weeks. A day without data between two measured ones counts as the average of the period.
+ * ``FORECAST_DAYS`` days with data. An average of the whole period would keep weighing a season that the days to come
+ * no longer have. ``before`` is the consumption of the days before the period. A day without data between two
+ * measured ones counts as the average of the period.
+ *
+ * When something has changed in the last days, only those since the change count. ``solar`` is the production of the
+ * solar system in the days of ``before`` and of the period: it tells when the system has stopped or started again.
+ * Without it, or when it has no values, a rise of the consumption itself. ``basis`` says which one was used.
  *
  * The days to come cost as much per kWh as the recent days of the latest month with data: an indexed price changes
  * every month. ``usageEur`` is null without a complete cost of the measured days. Periodic costs are not included.
  */
-function forecastUsage(energy, costs, usageEur, buckets, before = []) {
+function forecastUsage(energy, costs, usageEur, buckets, before = [], solar = null) {
   const measured = energy.flatMap((value, i) => (Number.isFinite(value) ? [i] : []));
   if (!measured.length) return null;
   const last = measured[measured.length - 1];
-  const recent = [...before.filter(Number.isFinite), ...measured.map((i) => energy[i])].slice(-FORECAST_DAYS);
+  const days = [...before, ...energy.slice(0, last + 1)];
+  const state = solar ? solarState(solar.slice(0, days.length)) : null;
+  const from = state ? state.from : consumptionRise(days);
+  const usable = days.slice(from).filter(Number.isFinite);
+  const recent = usable.slice(-FORECAST_DAYS);
+  let basis = "recent";
+  if (state) basis = state.active ? "solar" : "no_solar";
+  else if (from && usable.length <= FORECAST_DAYS) basis = "jump";
   const perDay = sumValues(recent) / recent.length;
   const gaps = last + 1 - measured.length;
   const coming = energy.length - last - 1;
   const kwhSoFar = sumValues(energy);
   const kwh = kwhSoFar * (1 + gaps / measured.length) + perDay * coming;
-  const result = { kwh, usageEur: null, perDay, days: recent.length };
+  const result = { kwh, usageEur: null, perDay, days: recent.length, basis };
   if (usageEur === null || usageEur === undefined) return result;
 
   const month = billingMonth(new Date(buckets[last].start));
@@ -1420,16 +1513,18 @@ class PlenitudeBillingCard extends PlenitudeBase {
     const { distributor, local_import: localImport } = this._config;
     const ids = [...Object.values(distributor || {}), isCurrent ? localImport : null]
       .filter((id) => typeof id === "string" && id);
-    const beforeStart = addDays(period.start, -FORECAST_DAYS);
+    const beforeStart = addDays(period.start, -LOOKBACK_DAYS);
     const before = { start: beforeStart, end: period.start, stat: "day", buckets: dayBuckets(beforeStart, period.start) };
-    const [changes, supplemental, previous] = await Promise.all([
+    const withBefore = { ...range, start: beforeStart, buckets: [...before.buckets, ...range.buckets] };
+    const [changes, supplemental, previous, solar] = await Promise.all([
       getChanges(this._hass, entry, range),
       ids.length ? fetchChanges(this._hass, [...new Set(ids)], range).catch(() => null) : {},
       isCurrent ? getChanges(this._hass, entry, before).catch(() => null) : null,
+      isCurrent ? solarProduction(this._hass, entry, withBefore) : null,
     ]);
     const filled = fillBillingGaps(entry, changes, supplemental || {}, range, this._config, today, isCurrent);
-    const energyBefore = previous?.[entry.statistics.consumo] || [];
-    return { period, range, ...filled, isCurrent, energyBefore, supplementalError: supplemental === null };
+    const energyBefore = previous?.[entry.statistics.consumo] || before.buckets.map(() => null);
+    return { period, range, ...filled, isCurrent, energyBefore, solar, supplementalError: supplemental === null };
   }
 
   _render() {
@@ -1454,7 +1549,7 @@ class PlenitudeBillingCard extends PlenitudeBase {
       this._shell([el("h2", { text: title }), el("p", { class: "note", text: tr(lang, "choose_start") })]);
       return;
     }
-    const { period, range, changes, isCurrent, energyBefore, distributorDays, localDays, lastSupplemented, supplementalError } = this._data;
+    const { period, range, changes, isCurrent, energyBefore, solar, distributorDays, localDays, lastSupplemented, supplementalError } = this._data;
     const s = entry.statistics;
     const kwhDaily = changes[s.consumo];
     const sum = sumValues;
@@ -1493,9 +1588,10 @@ class PlenitudeBillingCard extends PlenitudeBase {
     ]);
 
     const forecast = isCurrent && dataDays >= 3 && dataDays < periodDays
-      ? forecastUsage(kwhDaily, usage?.values, usageEur, range.buckets, energyBefore)
+      ? forecastUsage(kwhDaily, usage?.values, usageEur, range.buckets, energyBefore, solar)
       : null;
     const forecastEur = forecast && forecast.usageEur !== null ? forecast.usageEur + fixedPeriod : null;
+    const forecastNote = forecast && forecast.basis !== "recent" ? `estimate_note_${forecast.basis}` : "estimate_note";
     const soFar = isCurrent ? ` ${tr(lang, "so_far")}` : "";
 
     const tiles = el("div", { class: "tiles" }, [
@@ -1505,7 +1601,7 @@ class PlenitudeBillingCard extends PlenitudeBase {
             el("div", { class: "value" }, forecastEur !== null
               ? [`≈ ${f.eurRound(forecastEur)}`, el("small", { text: `≈ ${f.kwh(forecast.kwh)}` })]
               : [`≈ ${f.kwh(forecast.kwh)}`]),
-            el("div", { class: "note", text: tr(lang, "estimate_note", { x: f.kwh(forecast.perDay), n: forecast.days }) }),
+            el("div", { class: "note", text: tr(lang, forecastNote, { x: f.kwh(forecast.perDay), n: forecast.days }) }),
           ])
         : null,
       el("div", { class: "tile" }, [el("div", { class: "label", text: `${tr(lang, "consumption")}${soFar}` }), el("div", { class: "value", text: dataDays ? f.kwh(kwh) : "–" })]),

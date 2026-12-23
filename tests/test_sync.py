@@ -248,7 +248,7 @@ async def test_info_for_the_cards(hass: HomeAssistant, hass_ws_client, fake_clie
         cost("Canone TV", "monthly", 9, exempt=True),
         cost("IVA", "percent", 10),
     )
-    entry = await setup(hass, THREE_BANDS, costs)
+    entry = await setup(hass, {**THREE_BANDS, "solar_production": "sensor.inverter_energy"}, costs)
     client = await hass_ws_client(hass)
     await client.send_json({"id": 1, "type": "plenitude/info"})
     reply = await client.receive_json()
@@ -267,6 +267,7 @@ async def test_info_for_the_cards(hass: HomeAssistant, hass_ws_client, fake_clie
     # As in the cost statistic: (price + costs per kWh) x 1.10.
     assert info["hour_prices"] == pytest.approx({"f1": 0.385, "f2": 0.33, "f3": 0.275})
     assert info["version"]  # set once the statistics are written
+    assert info["solar_production"] == "sensor.inverter_energy"
     assert info["statistics"] == {
         "consumo": ENERGY,
         "f1": f"{PREFIX}_f1",

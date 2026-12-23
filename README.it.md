@@ -286,7 +286,8 @@ Consumo e costo dall'inizio del periodo di fatturazione in corso all'ultimo gior
 - l'avanzamento del periodo;
 - la composizione del costo: energia, poi ogni costo che hai inserito, poi ogni percentuale;
 - in evidenza, una stima di fine periodo: i giorni misurati, più quelli mancanti alla media degli ultimi 21 giorni con
-  dati e al prezzo dell'ultimo mese, più i costi periodici dell'intero periodo;
+  dati e al prezzo dell'ultimo mese, più i costi periodici dell'intero periodo. Se qualcosa è cambiato da poco, conta
+  solo i giorni da allora ([come se ne accorge](#stima-e-fotovoltaico));
 - le colonne giorno per giorno.
 
 Con le frecce vedi i periodi passati, da confrontare con le bollette.
@@ -301,6 +302,35 @@ I periodi si ripetono ogni `months` mesi da `start_date`. Se la data di inizio �
 all'ultimo giorno.
 
 Entrambe accettano anche `title` ed `entry` (la voce di configurazione, quando hai più forniture).
+
+### Stima e fotovoltaico
+Un fotovoltaico che si ferma o riparte cambia di colpo i prelievi, e una media di 21 giorni ci mette tre settimane ad
+adeguarsi. La card se ne accorge da sola, con la prima di queste fonti che ha dati. La nota sotto la stima dice che cosa
+ha visto: fotovoltaico attivo, fotovoltaico fermo o consumo aumentato.
+
+| Fonte | Cosa devi fare | Quando si adegua |
+|---|---|---|
+| 1. Statistica scelta nell'integrazione | **Impostazioni → Dispositivi e servizi → Eni Plenitude → Configura → Produzione del fotovoltaico** | 3 giorni dopo che la produzione si ferma o riparte |
+| 2. Pannelli solari della dashboard Energia | niente: se ce ne sono più d'uno, si sommano | come sopra |
+| 3. I prelievi stessi | niente, anche senza fotovoltaico | 5 giorni dopo un aumento netto (impianto fermo, pompa di calore accesa) |
+
+I giorni si contano sui dati di Plenitude, che arrivano con circa due giorni di ritardo. Una diminuzione dei soli
+prelievi non basta a cambiare la stima, perché potrebbe essere una vacanza: per riconoscere un impianto che riparte
+serve la produzione (fonte 1 o 2).
+
+**Quale statistica scegliere.** Serve solo quando la dashboard Energia non ha i pannelli solari, o ne ha uno poco
+affidabile. Va bene qualsiasi integrazione (inverter, contatore di produzione, presa o pinza che misura, distributore),
+purché sia:
+- l'**energia prodotta** dall'impianto, in Wh, kWh o MWh; non quella immessa in rete, che può essere zero anche con
+  l'impianto acceso;
+- **con le statistiche**: un sensore con `device_class: energy` e `state_class: total_increasing` (o `total`), oppure una
+  statistica esterna. Nell'elenco compaiono solo le voci con statistiche.
+
+Se hai solo la potenza in W, crea prima un aiutante **Integrale** (Impostazioni → Dispositivi e servizi → Aiutanti,
+metodo *Somma di Riemann a sinistra*, prefisso *k*, unità di tempo *ore*) e scegli quello.
+
+Per tornare alla scelta automatica svuota il campo. La produzione serve solo alla stima: consumi, costi e storico non
+cambiano.
 
 ## Come funziona
 - **Sessione.** Al primo accesso l'integrazione chiede a Plenitude una sessione di 30 giorni. La sessione
@@ -345,7 +375,7 @@ quella del tuo profilo (il tuo nome in fondo alla barra laterale → **Lingua**)
 - **POD.** Il POD della fornitura non viene salvato: statistiche ed entità usano un suo hash corto. L'hash non è
   un segreto (dal POD si risale per tentativi), quindi non pubblicare gli identificativi delle tue statistiche.
 - **Diagnostica.** *Scarica diagnostica* toglie credenziali, token, POD, chiave della fornitura, indirizzo e
-  valori di consumo: puoi allegarla a una segnalazione.
+  valori di consumo, e la statistica del fotovoltaico: puoi allegarla a una segnalazione.
 
 Per segnalare una vulnerabilità vedi [SECURITY.md](SECURITY.md).
 

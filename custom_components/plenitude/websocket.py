@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 
 from .bands import BANDS, PRICE_MODE, PRICE_NONE
-from .const import CATEGORY_ORDER, COMMODITY_POWER, DOMAIN, STAT_COST, STAT_ENERGY
+from .const import CATEGORY_ORDER, COMMODITY_POWER, CONF_SOLAR_PRODUCTION, DOMAIN, STAT_COST, STAT_ENERGY
 from .coordinator import CURRENCY, PlenitudeCoordinator
 
 
@@ -48,6 +48,8 @@ def entry_info(entry_id: str, title: str, coordinator: PlenitudeCoordinator) -> 
             **{name: coordinator.band_id(name) for name in BANDS},
             STAT_COST: coordinator.cost_id if coordinator.has_cost else None,
         },
+        # Production of the solar system chosen in the options; without it the card asks the Energy dashboard.
+        "solar_production": options.get(CONF_SOLAR_PRODUCTION),
         "categories": [
             {
                 "key": slug,

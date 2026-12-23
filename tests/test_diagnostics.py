@@ -29,7 +29,7 @@ async def test_diagnostics_hide_personal_data(
         title="Plenitude luce …9999",
         unique_id=supply_key(POD),
         data={"email": EMAIL, "password": PASSWORD, CONF_SUPPLY: supply_key(POD)},
-        options={PRICE_MODE: "single", "price": 0.3},
+        options={PRICE_MODE: "single", "price": 0.3, "solar_production": f"distributor:{POD.lower()}_produced"},
         subentries_data=(
             {
                 "data": {"name": "Quota fissa", "kind": "monthly", "amount": 10.0},
@@ -45,7 +45,7 @@ async def test_diagnostics_hide_personal_data(
 
     result = await async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(result)
-    for secret in (EMAIL, PASSWORD, POD, supply_key(POD), "9999", "Via di prova"):
+    for secret in (EMAIL, PASSWORD, POD, POD.lower(), supply_key(POD), "9999", "Via di prova"):
         assert secret not in text
     assert result["entry"]["costs"] == [{"name": "Quota fissa", "kind": "monthly", "amount": 10.0, "exempt": False}]
     assert result["supply"] == {"found": True, "consumption_analysis": True}

@@ -288,7 +288,8 @@ Consumption and cost from the start of the current billing period to the last da
 - the progress through the period;
 - the cost breakdown: energy, then every cost you entered, then every percentage;
 - in evidence, an estimate at the end of the period: the days measured, plus the days to come at the average of the
-  last 21 days with data and at the price of the latest month, plus the periodic costs of the whole period;
+  last 21 days with data and at the price of the latest month, plus the periodic costs of the whole period. When
+  something has changed lately, only the days since then count ([how it notices](#forecast-and-solar-system));
 - the columns day by day.
 
 Use the arrows to see past periods and compare them with your bills.
@@ -303,6 +304,34 @@ Billing periods repeat every `months` months from `start_date`. If the start dat
 end on their last day.
 
 Both cards also accept `title` and `entry` (the configuration entry, when you have more than one supply).
+
+### Forecast and solar system
+A solar system that stops or starts again changes the withdrawals at once, and an average of 21 days takes three weeks
+to follow. The card notices by itself, with the first of these sources that has data. The note under the forecast says
+what it saw: solar system working, solar system stopped or consumption risen.
+
+| Source | What you have to do | When it follows |
+|---|---|---|
+| 1. Statistic chosen in the integration | **Settings → Devices & services → Eni Plenitude → Configure → Production of the solar system** | 3 days after the production stops or starts again |
+| 2. Solar panels of the Energy dashboard | nothing: more than one are summed | as above |
+| 3. The withdrawals themselves | nothing, also without a solar system | 5 days after a clear rise (system stopped, heat pump turned on) |
+
+The days are counted on the data of Plenitude, which arrive about two days late. A fall of the withdrawals alone does
+not change the forecast, because it could be a holiday: a system that starts again is recognized only from its
+production (source 1 or 2).
+
+**Which statistic to choose.** You need it only when the Energy dashboard has no solar panels, or an unreliable one.
+Any integration works (inverter, production meter, metering plug or clamp, distributor), as long as it is:
+- the **energy produced** by the system, in Wh, kWh or MWh; not the energy returned to the grid, which can be zero also
+  with the system working;
+- **with statistics**: a sensor with `device_class: energy` and `state_class: total_increasing` (or `total`), or an
+  external statistic. The list shows only what has statistics.
+
+If you only have the power in W, first create an **Integral** helper (Settings → Devices & services → Helpers, method
+*Left Riemann sum*, metric prefix *k*, time unit *hours*) and choose that one.
+
+To go back to the automatic choice, clear the field. The production is used only for the forecast: consumption, costs
+and history do not change.
 
 ## How it works
 - **Session.** At the first login the integration asks Plenitude for a 30-day session. The customer area session
@@ -345,8 +374,8 @@ and the one of your profile (your name at the bottom of the sidebar → **Langua
   no analytics or telemetry. The cards read the statistics from your Home Assistant only.
 - **POD.** The supply's POD is not stored. Statistics and entities use a short hash of it. The hash is not a
   secret (the POD can be found again by trying), so do not publish your statistic identifiers.
-- **Diagnostics.** *Download diagnostics* removes credentials, tokens, POD, supply key, address and consumption
-  values, so you can attach it to an issue.
+- **Diagnostics.** *Download diagnostics* removes credentials, tokens, POD, supply key, address, consumption
+  values and the statistic of the solar system, so you can attach it to an issue.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
 

@@ -14,10 +14,11 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_SUPPLY, VERSION
+from .const import CONF_SOLAR_PRODUCTION, CONF_SUPPLY, VERSION
 from .coordinator import PlenitudeConfigEntry
 
-TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, CONF_SUPPLY}
+# The statistic of the solar production can come from the distributor, with the POD in its name.
+TO_REDACT = {CONF_EMAIL, CONF_PASSWORD, CONF_SUPPLY, CONF_SOLAR_PRODUCTION}
 
 
 def _mask(message: str) -> str:
@@ -38,7 +39,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: Plenitu
         "entry": {
             "title": REDACTED,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
-            "options": dict(entry.options),
+            "options": async_redact_data(dict(entry.options), TO_REDACT),
             "costs": [item.as_dict() for item in coordinator.cost_items],
         },
         "session": {

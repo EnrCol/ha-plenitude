@@ -9,6 +9,7 @@ from typing import Any
 
 import aiohttp
 import voluptuous as vol
+from homeassistant.components.recorder.statistics import async_list_statistic_ids
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -28,6 +29,7 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    StatisticSelector,
     TextSelector,
     TextSelectorConfig,
     TextSelectorType,
@@ -51,7 +53,15 @@ from .bands import (
     SOURCE_FIXED,
     SOURCE_SENSOR,
 )
-from .const import COMMODITY_GAS, COMMODITY_POWER, CONF_COMMODITY, CONF_SUPPLY, DOMAIN, supply_key
+from .const import (
+    COMMODITY_GAS,
+    COMMODITY_POWER,
+    CONF_COMMODITY,
+    CONF_SOLAR_PRODUCTION,
+    CONF_SUPPLY,
+    DOMAIN,
+    supply_key,
+)
 from .const import VERSION as INTEGRATION_VERSION
 from .coordinator import PlenitudeConfigEntry, commodity
 from .costs import (
@@ -294,27 +304,47 @@ class PlenitudeConfigFlow(ConfigFlow, domain=DOMAIN):
 
 class PlenitudeOptionsFlow(OptionsFlowWithReload):
     """Price of the energy: none, single, two bands (F1, F23) or three bands (F1, F2, F3). Gas: none or a single
-    price per Smc."""
+    price per Smc. For electricity also the production of the solar system, which the bill card uses in its forecast.
+    """
 
     def __init__(self) -> None:
         self._mode = PRICE_NONE
+        self._solar: str | None = None
 
     @property
     def _gas(self) -> bool:
         return commodity(self.config_entry) == COMMODITY_GAS
 
+    def _finish(self, prices: dict[str, Any]) -> ConfigFlowResult:
+        """The options are replaced as a whole: the prices, and the production of the solar system when chosen."""
+        solar = {CONF_SOLAR_PRODUCTION: self._solar} if self._solar else {}
+        return self.async_create_entry(data={**prices, **solar})
+
+    async def _is_energy_total(self, statistic_id: str) -> bool:
+        """The statistic exists and is an energy that adds up (kWh), not a power or a percentage."""
+        found = await async_list_statistic_ids(self.hass, {statistic_id})
+        return any(
+            item["statistic_id"] == statistic_id and item["has_sum"] and item["unit_class"] == "energy"
+            for item in found
+        )
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
             self._mode = user_input[PRICE_MODE]
+            self._solar = user_input.get(CONF_SOLAR_PRODUCTION)
+            if self._solar and not await self._is_energy_total(self._solar):
+                errors[CONF_SOLAR_PRODUCTION] = "solar_not_energy"
+        if user_input is not None and not errors:
             if self._mode == PRICE_NONE:
-                return self.async_create_entry(data={PRICE_MODE: PRICE_NONE})
+                return self._finish({PRICE_MODE: PRICE_NONE})
             if self._gas:
                 return await self.async_step_gas_price()
             if user_input.get(PRICE_SOURCE) == SOURCE_SENSOR:
                 return await self.async_step_sensors()
             return await self.async_step_prices()
         modes = GAS_PRICE_MODES if self._gas else PRICE_MODES
-        current = self.config_entry.options
+        current = self.config_entry.options if user_input is None else user_input
         fields: dict[Any, Any] = {
             vol.Required(PRICE_MODE, default=current.get(PRICE_MODE, PRICE_NONE)): SelectSelector(
                 SelectSelectorConfig(options=list(modes), mode=SelectSelectorMode.LIST, translation_key=PRICE_MODE)
@@ -326,7 +356,12 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
                     options=list(PRICE_SOURCES), mode=SelectSelectorMode.LIST, translation_key=PRICE_SOURCE
                 )
             )
-        return self.async_show_form(step_id="gas" if self._gas else "init", data_schema=vol.Schema(fields))
+            # A suggested value, not a default: a default would come back when the field is cleared.
+            suggested = {"suggested_value": current.get(CONF_SOLAR_PRODUCTION)}
+            fields[vol.Optional(CONF_SOLAR_PRODUCTION, description=suggested)] = StatisticSelector()
+        return self.async_show_form(
+            step_id="gas" if self._gas else "init", data_schema=vol.Schema(fields), errors=errors
+        )
 
     async def async_step_sensors(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Price from sensors (fork EnrCol): a sensor per band, how to read it, factor and spread, and the fixed
@@ -367,7 +402,7 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
                 else:
                     data[field] = price
             if not errors:
-                return self.async_create_entry(data=data)
+                return self._finish(data)
         current = self.config_entry.options
         schema_fields: dict[Any, Any] = {
             vol.Required(field): EntitySelector(EntitySelectorConfig(domain="sensor")) for field in sensors
@@ -416,7 +451,7 @@ class PlenitudeOptionsFlow(OptionsFlowWithReload):
                 else:
                     prices[field] = price
             if not errors:
-                return self.async_create_entry(data={PRICE_MODE: self._mode, **prices})
+                return self._finish({PRICE_MODE: self._mode, **prices})
         current = self.config_entry.options
         selector = GAS_PRICE_SELECTOR if self._gas else PRICE_SELECTOR
         schema = vol.Schema({vol.Required(field): selector for field in fields})
