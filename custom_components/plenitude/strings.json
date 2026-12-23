@@ -45,14 +45,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Energy price",
+        "title": "Energy price and solar system",
         "description": "Plenitude does not expose the price of the offer: enter it to get the cost too. If you change it, the cost of the whole history is recomputed. Other costs (fixed fees, power fee, TV licence, charges per kWh) are added with **Add cost** in the integration page.",
         "data": {
           "price_mode": "Price type",
-          "price_source": "Price source"
+          "price_source": "Price source",
+          "solar_production": "Production of the solar system (optional)"
         },
         "data_description": {
-          "price_source": "Fixed: the prices of your offer. From sensors: an indexed offer (PUN, for example), read from one sensor per band."
+          "price_source": "Fixed: the prices of your offer. From sensors: an indexed offer (PUN, for example), read from one sensor per band.",
+          "solar_production": "Only for the forecast of the bill card: choose the energy produced by the system in kWh (inverter, production meter, distributor), not the power in W nor the energy returned to the grid. When the system stops or starts again, the forecast uses only the days since then. Empty: the card uses the solar panels of the Energy dashboard, if any."
         }
       },
       "prices": {
@@ -121,7 +123,8 @@
       "sensor_not_found": "The sensor does not exist or has no state.",
       "sensor_unit": "The sensor is not a price per kWh or MWh.",
       "invalid_factor": "Enter a factor between 0 and 100, with a comma or a point for the decimals (at most 6).",
-      "invalid_spread": "Enter a spread between -10 and 10 euro per kWh, with a comma or a point for the decimals (at most 6)."
+      "invalid_spread": "Enter a spread between -10 and 10 euro per kWh, with a comma or a point for the decimals (at most 6).",
+      "solar_not_energy": "Choose an energy that adds up, in Wh, kWh or MWh: a power in W or a percentage does not work."
     }
   },
   "selector": {

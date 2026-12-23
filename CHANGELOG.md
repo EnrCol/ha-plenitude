@@ -30,6 +30,12 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
+## [0.8.0b1] - 2026-12-23
+
+- La stima di fine periodo si accorge da sola di un fotovoltaico che si ferma o riparte e conta solo i giorni da allora. Usa la prima fonte con dati: la statistica di produzione scelta nelle opzioni dell'integrazione, i pannelli solari della dashboard Energia (in automatico), oppure un aumento netto dei prelievi. La nota sotto la stima dice che cosa ha visto.
+- Nuova opzione facoltativa "Produzione del fotovoltaico", per qualsiasi integrazione che registra l'energia prodotta. Senza, la scelta è automatica. Istruzioni nel README.
+- La diagnostica non riporta la statistica scelta, che può contenere il POD.
+
 ## [0.7.0b2] - 2026-12-23
 
 - Card della bolletta in corso: la stima di fine periodo è in evidenza in alto, con importo e kWh, e "Costo stimato" diventa "Costo stimato finora".

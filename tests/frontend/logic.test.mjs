@@ -144,7 +144,7 @@ test("billing period: the periodic costs of all its months, also before it is ov
 
 // ------------------------------------------------------------------- forecast at the end of the period
 
-const { forecastUsage, dayBuckets } = sandbox;
+const { forecastUsage, solarState, consumptionRise, solarProduction, dayBuckets } = sandbox;
 const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 /** November and December 2026 (61 days): ``measured`` first, then the days still to come. */
 const novDec = dayBuckets(day(2026, 11, 1), day(2027, 1, 1));
@@ -188,6 +188,84 @@ test("forecast: consumption only without a complete cost, nothing without data",
   assert.equal(forecast.usageEur, null);
   assert.equal(forecastUsage(upTo([]), undefined, null, novDec), null);
   near(forecastUsage(upTo([0, 0, 0]), upTo([0, 0, 0]), 0, novDec).usageEur, 0); // everything from the solar system
+});
+
+test("forecast: when the solar system stops, only the days since then count", () => {
+  const measured = Array.from({ length: 14 }, (_, i) => (i < 8 ? 4 : 30)); // stopped on the 9th day
+  const production = [...Array(21).fill(25), ...measured.map((v) => (v === 4 ? 20 : 0)), ...Array(47).fill(null)];
+  const forecast = forecastUsage(upTo(measured), undefined, null, novDec, Array(21).fill(3), production);
+  near(forecast.perDay, 30);
+  assert.deepEqual([forecast.days, forecast.basis], [6, "no_solar"]);
+});
+
+test("forecast: when the solar system starts again, also in the period before", () => {
+  const before = Array.from({ length: 21 }, (_, i) => (i < 13 ? 36 : 22)); // eight days of the period before
+  const production = [...before.map((v) => (v === 22 ? 9 : 0)), 9, 9, 9, ...Array(58).fill(null)];
+  const forecast = (solar) => forecastUsage(upTo([22, 22, 22]), undefined, null, novDec, before, solar);
+  near(forecast(production).perDay, 22);
+  assert.deepEqual([forecast(production).days, forecast(production).basis], [11, "solar"]);
+  assert.deepEqual([forecast(null).days, forecast(null).basis], [21, "recent"]); // a fall alone is not enough
+});
+
+test("solar system: interruptions and days without a value are not a change", () => {
+  const state = (production) => ({ ...solarState(production) });
+  assert.deepEqual(state([5, 5, 0, 0, 5, 5]), { from: 0, active: true }); // two days without production
+  assert.deepEqual(state([5, 5, 0, 0, 0]), { from: 2, active: false });
+  assert.deepEqual(state([9, 9, 0.1, 0.1, 0.1]), { from: 2, active: false }); // what a stopped inverter draws
+  assert.deepEqual(state([5, 0, null, null, 0]), { from: 1, active: false }); // unavailable once stopped
+  assert.deepEqual(state([0, 0, 0, 0, 7, 7]), { from: 0, active: false }); // two days are not enough yet
+  assert.deepEqual(state([null, null, 6]), { from: 0, active: true });
+  assert.deepEqual(state([6, null, null]), { from: 0, active: true });
+  assert.equal(solarState([6, 6, null, null, null]), null); // unavailable while it was working: unknown
+  assert.equal(solarState([null, null]), null);
+});
+
+test("forecast: without a production, a rise of the consumption", () => {
+  const noise = (i) => (i % 3) - 1;
+  const measured = Array.from({ length: 14 }, (_, i) => (i < 8 ? 6 : 30) + noise(i));
+  const before = Array.from({ length: 42 }, (_, i) => 6 + noise(i));
+  for (const solar of [null, [...Array(48).fill(9), ...Array(55).fill(null)]]) {
+    const forecast = forecastUsage(upTo(measured), undefined, null, novDec, before, solar);
+    assert.deepEqual([forecast.days, forecast.basis], [6, "jump"]);
+    near(forecast.perDay, 30 + (noise(8) + noise(9) + noise(10) + noise(11) + noise(12) + noise(13)) / 6);
+  }
+});
+
+test("rise of the consumption: after five days, never a fall, an outlier or the usual changes", () => {
+  const usual = Array.from({ length: 30 }, (_, i) => 10 + 3 * Math.sin(i * 12.9));
+  assert.equal(consumptionRise(usual), 0);
+  assert.equal(consumptionRise([...usual, 30, 31, 29, 30]), 0); // four days
+  assert.equal(consumptionRise([...usual, 30, 31, null, 29, 30, 31]), 30);
+  assert.equal(consumptionRise([...usual, 2, 2, 3, 2, 2, 3, 2]), 0); // away from home
+  assert.equal(consumptionRise([...usual, 80, 10, 9, 11, 10, 10]), 0);
+  assert.equal(consumptionRise([5, 5, 5]), 0);
+  assert.equal(consumptionRise([]), 0);
+});
+
+test("solar production: the chosen statistic, otherwise the solar sources of the Energy dashboard", async () => {
+  const buckets = dayBuckets(day(2026, 11, 1), day(2026, 11, 4));
+  const range = { start: day(2026, 11, 1), end: day(2026, 11, 4), stat: "day", buckets };
+  const rows = { roof: [4, 5], garage: [1], chosen: [7, 8, 9] };
+  const hass = (prefs) => ({
+    asked: [],
+    async callWS(msg) {
+      this.asked.push(msg.type === "energy/get_prefs" ? "prefs" : msg.statistic_ids.join());
+      if (msg.type === "energy/get_prefs") {
+        if (!prefs) throw new Error("not_found");
+        return prefs;
+      }
+      return Object.fromEntries(msg.statistic_ids.map((id) => [id, rows[id].map((change, i) => ({ start: buckets[i].start, change }))]));
+    },
+  });
+  const read = async (h, entry = {}) => {
+    const values = await solarProduction(h, entry, range);
+    return [values && [...values], h.asked];
+  };
+  const prefs = { energy_sources: [{ type: "grid" }, { type: "solar", stat_energy_from: "roof" }, { type: "solar", stat_energy_from: "garage" }] };
+  assert.deepEqual(await read(hass(prefs)), [[5, 5, null], ["prefs", "roof,garage"]]);
+  assert.deepEqual(await read(hass(prefs), { solar_production: "chosen" }), [[7, 8, 9], ["chosen"]]);
+  assert.deepEqual(await read(hass({ energy_sources: [{ type: "grid" }] })), [null, ["prefs"]]);
+  assert.deepEqual(await read(hass(null)), [null, ["prefs"]]); // no Energy dashboard: Home Assistant answers an error
 });
 
 test("costs per kWh are added to the price of every band in euro", () => {

@@ -87,11 +87,13 @@ function makeHass(dark, lang = "it") {
         requests.info += 1;
         return { entries: [{
           entry_id: "demo", title: "Plenitude luce", version: "harness", first_day: "2026-01-04", last_day: LAST_DAY, price_mode: "single", prices: PRICES,
-          hour_prices: HOUR_PRICES, costs: COSTS, currency: "EUR",
+          hour_prices: HOUR_PRICES, costs: COSTS, currency: "EUR", solar_production: null,
           statistics: { consumo: P + "_consumo", f1: P + "_f1", f2: P + "_f2", f3: P + "_f3", costo: P + "_costo" },
           categories: CATS.map((c, i) => ({ key: c, name: NAMES[i], statistic_id: P + "_cat_" + c })),
         }] };
       }
+      // As Home Assistant when nobody has set the Energy dashboard.
+      if (msg.type === "energy/get_prefs") throw Object.assign(new Error("No prefs"), { code: "not_found" });
       if (msg.type === "recorder/statistics_during_period") {
         requests.statistics += 1;
         await new Promise((resolve) => setTimeout(resolve, 200)); // a recorder that takes its time

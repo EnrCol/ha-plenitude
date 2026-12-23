@@ -6,7 +6,7 @@ import hashlib
 from datetime import timedelta
 
 DOMAIN = "plenitude"
-VERSION = "0.7.0b2"
+VERSION = "0.8.0b1"
 
 # Cards (frontend/plenitude-cards.js), served by the integration and loaded by the frontend.
 CARDS_URL = "/plenitude_static"
@@ -15,6 +15,8 @@ CARDS_FILE = "plenitude-cards.js"
 CONF_SUPPLY = "supply"  # key of the supply: hash of the POD (PDR for gas), never the code itself
 # Commodity of the entry. The entries made before gas was supported have no commodity: they are electricity.
 CONF_COMMODITY = "commodity"
+# Option: statistic with the energy produced by the solar system, for the forecast of the bill card.
+CONF_SOLAR_PRODUCTION = "solar_production"
 COMMODITY_POWER = "luce"
 COMMODITY_GAS = "gas"
 

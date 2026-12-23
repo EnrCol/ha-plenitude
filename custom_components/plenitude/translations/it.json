@@ -45,14 +45,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Prezzo dell'energia",
+        "title": "Prezzo dell'energia e fotovoltaico",
         "description": "Plenitude non espone il prezzo dell'offerta: indicalo tu per avere anche il costo. Se lo cambi, il costo di tutto lo storico viene ricalcolato. Gli altri costi (quote fisse, quota potenza, canone RAI, oneri per kWh) si aggiungono con **Aggiungi costo** nella pagina dell'integrazione.",
         "data": {
           "price_mode": "Tipo di prezzo",
-          "price_source": "Origine del prezzo"
+          "price_source": "Origine del prezzo",
+          "solar_production": "Produzione del fotovoltaico (facoltativo)"
         },
         "data_description": {
-          "price_source": "Fisso: i prezzi della tua offerta. Da sensori: un'offerta indicizzata (al PUN, per esempio), letta da un sensore per fascia."
+          "price_source": "Fisso: i prezzi della tua offerta. Da sensori: un'offerta indicizzata (al PUN, per esempio), letta da un sensore per fascia.",
+          "solar_production": "Solo per la stima di fine periodo della card: scegli l'energia prodotta dall'impianto in kWh (inverter, contatore di produzione, distributore), non la potenza in W né l'energia immessa in rete. Se l'impianto si ferma o riparte, la stima usa solo i giorni da allora. Vuoto: la card usa i pannelli solari della dashboard Energia, se ci sono."
         }
       },
       "prices": {
@@ -121,7 +123,8 @@
       "sensor_not_found": "Il sensore non esiste o non ha uno stato.",
       "sensor_unit": "Il sensore non è un prezzo per kWh o MWh.",
       "invalid_factor": "Inserisci un fattore tra 0 e 100, con la virgola o il punto per i decimali (al massimo 6).",
-      "invalid_spread": "Inserisci uno spread tra -10 e 10 euro per kWh, con la virgola o il punto per i decimali (al massimo 6)."
+      "invalid_spread": "Inserisci uno spread tra -10 e 10 euro per kWh, con la virgola o il punto per i decimali (al massimo 6).",
+      "solar_not_energy": "Scegli un'energia che si accumula, in Wh, kWh o MWh: una potenza in W o una percentuale non va bene."
     }
   },
   "selector": {
