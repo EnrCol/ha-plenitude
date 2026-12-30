@@ -30,6 +30,17 @@ Changes of the personal fork EnrCol/ha-plenitude, not in the upstream project.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+Prima stabile dopo la 0.6.2: raccoglie le beta 0.7.0b1, 0.7.0b2 e 0.8.0b1, senza altre modifiche al codice.
+
+- Card della bolletta in corso: la stima di fine periodo è in evidenza in alto, con importo e kWh.
+- Stima più aderente: i giorni mancanti contano la media degli ultimi 21 giorni con dati e il prezzo per kWh dell'ultimo mese con dati.
+- La stima si accorge da sola di un fotovoltaico che si ferma o riparte e conta solo i giorni da allora. Nuova opzione facoltativa "Produzione del fotovoltaico"; senza, usa i pannelli solari della dashboard Energia o un aumento netto dei prelievi. Istruzioni nel README.
+- Card delle bollette uguale nelle quattro integrazioni utenze, con il pulsante "Archivia PDF mancanti" e presente in "Aggiungi card".
+- Azione `download_invoices` uniforme: account e numero fattura facoltativi; la risposta indica PDF salvati, già presenti e non scaricati.
+- Login più robusto: il limite di richieste non viene più scambiato per password errata e ogni richiesta ha un tempo massimo.
+
 ## [0.8.0b1] - 2026-12-23
 
 - La stima di fine periodo si accorge da sola di un fotovoltaico che si ferma o riparte e conta solo i giorni da allora. Usa la prima fonte con dati: la statistica di produzione scelta nelle opzioni dell'integrazione, i pannelli solari della dashboard Energia (in automatico), oppure un aumento netto dei prelievi. La nota sotto la stima dice che cosa ha visto.
